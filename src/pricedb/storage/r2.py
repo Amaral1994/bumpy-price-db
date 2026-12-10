@@ -1,0 +1,79 @@
+"""Cloudflare R2 ObjectStore (S3-compatible).
+
+R2 is never public: `r2.dev` is rate-limited, documented as development-only and gets no
+Cloudflare caching. The read API reaches these objects through a binding instead.
+
+Untested against a live bucket — this environment has no R2 credentials.
+"""
+
+from __future__ import annotations
+
+import os
+
+from .base import StoredObject
+
+
+class R2Store:
+    def __init__(
+        self,
+        bucket: str | None = None,
+        *,
+        account_id: str | None = None,
+        access_key_id: str | None = None,
+        secret_access_key: str | None = None,
+    ) -> None:
+        import boto3
+
+        self.bucket = bucket or os.environ["R2_BUCKET"]
+        account = account_id or os.environ["R2_ACCOUNT_ID"]
+        self._client = boto3.client(
+            "s3",
+            endpoint_url=f"https://{account}.r2.cloudflarestorage.com",
+            aws_access_key_id=access_key_id or os.environ["R2_ACCESS_KEY_ID"],
+            aws_secret_access_key=secret_access_key or os.environ["R2_SECRET_ACCESS_KEY"],
+            region_name="auto",
+        )
+
+    def put(
+        self, key: str, body: bytes, *, content_type: str, content_encoding: str | None = None
+    ) -> StoredObject:
+        extra = {"ContentType": content_type}
+        if content_encoding:
+            extra["ContentEncoding"] = content_encoding
+        resp = self._client.put_object(Bucket=self.bucket, Key=key, Body=body, **extra)
+        return StoredObject(key=key, size=len(body), etag=resp.get("ETag"))
+
+    def get(self, key: str) -> bytes | None:
+        from botocore.exceptions import ClientError
+
+        try:
+            return self._client.get_object(Bucket=self.bucket, Key=key)["Body"].read()
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] in ("NoSuchKey", "404"):
+                return None
+            raise
+
+    def exists(self, key: str) -> bool:
+        from botocore.exceptions import ClientError
+
+        try:
+            self._client.head_object(Bucket=self.bucket, Key=key)
+            return True
+        except ClientError:
+            return False
+
+    def list(self, prefix: str) -> list[StoredObject]:
+        out: list[StoredObject] = []
+        token: str | None = None
+        while True:
+            kw = {"Bucket": self.bucket, "Prefix": prefix}
+            if token:
+                kw["ContinuationToken"] = token
+            page = self._client.list_objects_v2(**kw)
+            for obj in page.get("Contents", []):
+                out.append(
+                    StoredObject(key=obj["Key"], size=obj["Size"], etag=obj.get("ETag"))
+                )
+            if not page.get("IsTruncated"):
+                return out
+            token = page.get("NextContinuationToken")

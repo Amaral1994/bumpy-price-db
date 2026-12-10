@@ -57,12 +57,12 @@ Update "Using" as the system grows.
 
 | Resource | Free limit | Using | Notes |
 |---|---|---|---|
-| Supabase DB size | 500 MB / project | ~0 | est. **~200 MB** at 1,648 listings, 2y daily |
+| Supabase DB size | 500 MB / project | 0 (no project yet) | est. **~200 MB**; hot slice is 2y so history depth does not affect it |
 | Supabase active projects | 2 | — | app may claim the 2nd → no staging |
 | Supabase DB egress | 5 GB/mo | — | **the real ceiling**: ≈870k origin quote reads/mo |
 | Supabase backups | none on free | — | R2 is the backup; dump metadata nightly |
-| R2 storage | 10 GB-month | ~0 | est. **~430 MB** (1,648 listings, 4 currency variants) |
-| R2 Class A (writes) | 1M/mo | ~0 | est. **~181k/mo (18%)** at 1,648 listings |
+| R2 storage | 10 GB-month | 32 MB (50 of 1,648) | **measured: 0.94 GB** at full universe (9.4%). P0's 430 MB was low — Yahoo history is deeper than assumed |
+| R2 Class A (writes) | 1M/mo | ~350 | ~11,500 objects at full universe; EOD rewrites only `recent` + manifest ≈ 4,900/day ≈ **108k/mo (11%)** |
 | R2 Class B (reads) | 10M/mo | — | egress itself is free |
 | Pages/Workers requests | 100k/day (resets 00:00 UTC) | — | ≈5,000 DAU at 20 calls/user; **over = API errors all day** |
 | Pages/Workers CPU | 10 ms, not configurable | — | drives rules 10 and 11 |
@@ -70,7 +70,7 @@ Update "Using" as the system grows.
 | KV | 1 GB, 100k reads/day, **1,000 writes/day** | — | config only — cannot hold quotes |
 | D1 | 5 GB, 5M rows read/day, **100k rows written/day** | — | weak Plan B: backfill alone would take ~80 days |
 | GitHub Actions | free on public repo + standard runners | — | does not consume the $12/mo allowance |
-| Frankfurter | no key, no quota | ~0 | commercial use permitted; self-hostable via Docker |
+| Frankfurter | no key, no quota | 7,155 rates/currency | EUR-base from 1999-01-04; commercial use permitted; self-hostable |
 | Stooq | key via CAPTCHA, undocumented daily cap | — | bulk ZIPs at `stooq.com/db/h/` for backfill |
 | OpenFIGI | 10 jobs/req, 25 req/min, no key | 1,847 lookups (cached) | identity resolution; ~8 min for the universe |
 | Alpha Vantage | 25/day (5/min) | — | fallback / spot check only |
@@ -87,8 +87,25 @@ Update "Using" as the system grows.
   silently render truncated charts.
 - **One ETF, many listings.** The same fund on Xetra/LSE/Euronext in different currencies is a
   separate instrument each. Link them via ISIN.
+- **FX history is a P2 dependency, not P3.** Precomputing the USD/EUR/GBP R2 variants needs the
+  full daily rate series up front, so Frankfurter had to land with the backfill.
 - **Trading days differ by exchange.** Use exchange-local trade dates and per-exchange holiday
   calendars (`exchange_calendars`).
+- **Yahoo's adjusted close can be garbage, including negative.** MB.MI (Mediobanca) returns
+  `Adj Close` between **-4.2e19 and +1.8e22** across 2,487 of 10,188 rows, which crashed the
+  backfill with `decimal.InvalidOperation` before `PRICE_MAX` existed. Any value ≤0 or ≥1e12 is
+  read as missing; raw `close` stays usable and a `no_adj_close:N` flag is raised. Affects
+  total-return charts, not prices.
+- **Yahoo's deep LSE history mixes price scales.** ULVR.L shows 104 day-over-day moves >50%,
+  **103 of them in the 1990s and none after 1999**, oscillating ~50x between neighbouring days
+  (including a print on 1990-01-01, a UK bank holiday). An isolated-spike filter removes only 30
+  of them — the corruption comes in runs. Rule 6 flags these and keeps them, per spec; whether to
+  truncate pre-1999 LSE history is an open product decision.
+- **Confirmed: LSE ETFs quote in GBP, ordinary shares in GBp.** Measured — SHEL.L and ULVR.L
+  report `GBp`, VUSA.L reports `GBP`. The source's own currency string is the authority on
+  `price_unit`; the venue default is only a seed-time guess. The 246 seeded XLON rows are all
+  FTSE constituents and all correctly `minor`, but the moment LSE-listed ETFs are added the
+  venue default would be 100x wrong.
 - **Raw and adjusted close are both stored.** Apply splits retroactively when they arrive.
 - **GitHub cron is best-effort.** 10–30 min delays and outright skipped firings are routine —
   hence `*/30` during market hours, not hourly, for the ≤60 min freshness goal.
@@ -148,8 +165,8 @@ Each phase must end with a working, testable result.
 |---|---|---|---|
 | P0 research & architecture | ✅ done | 2026-12-04 | Limits verified. 3 structural fixes vs brief: Pages Function over `workers.dev` (Cache API no-op), R2 never public (`r2.dev` uncached/dev-only), NDJSON over Parquet (10 ms CPU). Universe recomputed to ~1,900 (brief said 2,000–2,500); history ~8M rows (brief said 10M+). |
 | P1 repo, schema, seed | ✅ done | 2026-12-05 | Schema: 10 tables, RLS on all, rule 6 enforced by CHECKs. Seed: **1,648 listings** (1,086 stock / 562 ETF) from S&P 500 + Nasdaq-100 proxy + 14 European indices + 300 US ETFs + 262 UCITS ETFs. 34 tests pass. Rule 4 amended to FIGI — see below. Shortfall vs the ~1,900 target is documented in `seed/README.md`. |
-| P2 adapters + backfill | not started | — | |
-| P3 daily EOD + FX | not started | — | |
+| P2 adapters + backfill | ✅ done | 2026-12-10 | `PriceSource` protocol + Yahoo and Frankfurter adapters; unit normalisation, rule-6 validation, FX conversion, R2 layout (gzip-member concatenation verified), resumable backfill. **50/50 instruments backfilled**, 449,056 rows, 28.6 MB via the local store. 104 tests. Postgres writer built but never executed — no database exists. |
+| P3 daily EOD + FX | not started | — | FX adapter already done in P2; P3 needs the EOD job, `get_daily_bars`, and FX persistence |
 | P4 intraday | not started | — | |
 | P5 read API | not started | — | |
 | P6 monitoring & docs | not started | — | |
@@ -164,8 +181,13 @@ Each phase must end with a working, testable result.
       creates the `anon` role when absent, so it applies to a bare Postgres unchanged.
 - [ ] **Apply `0001_init.sql` to a real database.** Parser-validated with libpg_query, but never
       executed — no Supabase project or local Postgres exists yet.
-- [ ] **P2 must reconcile `currency` and `price_unit` against the price source.** Outside the 262
-      Xetra rows both are venue defaults, and 246 LSE rows are marked `minor` on that basis.
-      Rule 7 makes a wrong unit a 100x error in every converted variant.
+- [x] **Reconcile `currency` and `price_unit` against the price source.** Done in P2: the backfill
+      takes the unit from the source's own currency string and raises `unit_suspect` on
+      disagreement. No corrections fired across the 50-instrument run, so the seeded XLON rows
+      are correct — but see the LSE ETF gotcha before widening the universe.
+- [ ] **Decide whether to truncate pre-1999 LSE history.** Yahoo's 1990s LSE data mixes scales
+      (see gotchas). Currently flagged and kept, per rule 6.
+- [ ] **Load the backfill's `data_flags` into Postgres.** The backfill already writes them as
+      `jobs/backfill/*.flags.ndjson`, shaped for the table, but nothing consumes them yet.
 - [ ] **Improve Nordic/Belgian resolution.** OMX Stockholm 30 yields 8 of 30 (Swedish share-class
       ticker format) and BEL 20 yields 11 of 21 (stale Wikipedia table).
