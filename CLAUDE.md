@@ -14,9 +14,11 @@ conflict, this file wins — it carries the corrections found during the P0 rese
 - **GitHub Actions** (public repo, Python) runs backfill / daily EOD / `*/30` intraday jobs.
 - **Cloudflare R2** is the system of record for history:
   `history/{instrument_id}/{cur}.full.ndjson.gz` + `.recent.ndjson.gz`, `cur ∈ {native,USD,EUR,GBP}`,
-  plus `manifest.json`. Split full/recent so EOD rewrites ~2 KB, not ~70 KB. Concatenated gzip
-  members are a valid gzip stream (RFC 1952), so the read path streams both bodies back to back
-  with **zero decompression**.
+  plus `manifest.json`. Split full/recent so an EOD run rewrites only the current year.
+  **Measured 10 Dec 2026: 19.8 KB per instrument versus 572 KB for a full rewrite — a 96.5%
+  saving.** Note `recent` grows through the year, from ~0 in January to ~20 KB by December, so
+  the earlier "~2 KB" figure was wrong. Concatenated gzip members are a valid gzip stream
+  (RFC 1952), so the read path streams both bodies back to back with **zero decompression**.
 - **Supabase Postgres** holds only hot data: `instruments`, `latest_quote`, `daily_prices` (2y),
   `intraday_bars` (5d), `fx_daily`, `fx_latest`, `corporate_actions`, `job_runs`.
 - **Cloudflare Pages Function on `*.pages.dev`** is the public read API. Chosen over a Worker
@@ -62,7 +64,7 @@ Update "Using" as the system grows.
 | Supabase DB egress | 5 GB/mo | — | **the real ceiling**: ≈870k origin quote reads/mo |
 | Supabase backups | none on free | — | R2 is the backup; dump metadata nightly |
 | R2 storage | 10 GB-month | 32 MB (50 of 1,648) | **measured: 0.94 GB** at full universe (9.4%). P0's 430 MB was low — Yahoo history is deeper than assumed |
-| R2 Class A (writes) | 1M/mo | ~350 | ~11,500 objects at full universe; EOD rewrites only `recent` + manifest ≈ 4,900/day ≈ **108k/mo (11%)** |
+| R2 Class A (writes) | 1M/mo | ~1,050 | ~11,500 objects at full universe; EOD writes 3 `recent` + 1 manifest per instrument = **6,592/day ≈ 145k/mo (15%)** |
 | R2 Class B (reads) | 10M/mo | — | egress itself is free |
 | Pages/Workers requests | 100k/day (resets 00:00 UTC) | — | ≈5,000 DAU at 20 calls/user; **over = API errors all day** |
 | Pages/Workers CPU | 10 ms, not configurable | — | drives rules 10 and 11 |
@@ -107,9 +109,19 @@ Update "Using" as the system grows.
   FTSE constituents and all correctly `minor`, but the moment LSE-listed ETFs are added the
   venue default would be 100x wrong.
 - **Raw and adjusted close are both stored.** Apply splits retroactively when they arrive.
+- **`yf.download` intermittently drops symbols that fetch fine alone.** GALP.LS was omitted
+  from a mixed batch, then returned 6 bars on retry. The EOD job retries empties individually,
+  and its multi-day window heals anything still missed on the next run.
+- **Supabase's direct connection is IPv6-only on the free plan**, and GitHub Actions runners are
+  IPv4-only. CI must use the **session-mode pooler** (`aws-0-<region>.pooler.supabase.com:5432`,
+  username `postgres.<project-ref>`). The IPv4 add-on needs the paid Pro plan. Avoid the
+  transaction pooler (6543): no prepared statements, which psycopg uses by default.
 - **GitHub cron is best-effort.** 10–30 min delays and outright skipped firings are routine —
   hence `*/30` during market hours, not hourly, for the ≤60 min freshness goal.
-- **Scheduled workflows auto-disable after 60 days** of repo inactivity on public repos. Keep-alive needed.
+- **Scheduled workflows auto-disable after 60 days** of repo inactivity on public repos, and
+  workflow runs do **not** count as activity. `.github/workflows/keepalive.yml` pushes a weekly
+  timestamp to a dedicated `keepalive` branch so `main` stays clean. Verify the EOD schedule is
+  still enabled after the first 60 days rather than trusting this.
 - **yfinance 429s are mostly fingerprinting, not volume.** Pin yfinance ≥1.8.0 with curl_cffi
   ≥0.17 (Chrome impersonation) rather than over-engineering rate-limit avoidance. Keep jittered
   backoff anyway.
@@ -166,7 +178,7 @@ Each phase must end with a working, testable result.
 | P0 research & architecture | ✅ done | 2026-12-04 | Limits verified. 3 structural fixes vs brief: Pages Function over `workers.dev` (Cache API no-op), R2 never public (`r2.dev` uncached/dev-only), NDJSON over Parquet (10 ms CPU). Universe recomputed to ~1,900 (brief said 2,000–2,500); history ~8M rows (brief said 10M+). |
 | P1 repo, schema, seed | ✅ done | 2026-12-05 | Schema: 10 tables, RLS on all, rule 6 enforced by CHECKs. Seed: **1,648 listings** (1,086 stock / 562 ETF) from S&P 500 + Nasdaq-100 proxy + 14 European indices + 300 US ETFs + 262 UCITS ETFs. 34 tests pass. Rule 4 amended to FIGI — see below. Shortfall vs the ~1,900 target is documented in `seed/README.md`. |
 | P2 adapters + backfill | ✅ done | 2026-12-10 | `PriceSource` protocol + Yahoo and Frankfurter adapters; unit normalisation, rule-6 validation, FX conversion, R2 layout (gzip-member concatenation verified), resumable backfill. **50/50 instruments backfilled**, 449,056 rows, 28.6 MB via the local store. 104 tests. Postgres writer built but never executed — no database exists. |
-| P3 daily EOD + FX | not started | — | FX adapter already done in P2; P3 needs the EOD job, `get_daily_bars`, and FX persistence |
+| P3 daily EOD + FX | 🟡 partial | 2026-12-10 | **Done:** `get_daily_window`/`get_daily_bars` (batched, individual retry), the EOD job's R2 side (incremental `recent` rewrite + year rollover; 96.5% write saving measured), store factory, `eod.yml` + `keepalive.yml`. 110 tests. **Pending, needs a database:** Postgres upserts, `latest_quote`, FX persistence, `data_flags` loading. |
 | P4 intraday | not started | — | |
 | P5 read API | not started | — | |
 | P6 monitoring & docs | not started | — | |

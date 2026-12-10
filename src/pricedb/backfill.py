@@ -29,8 +29,8 @@ from .normalise import is_fatal, normalise_bar, validate_series
 from .sources.base import SourceError, TemporarySourceError
 from .sources.frankfurter import FrankfurterFx
 from .sources.yahoo import YahooSource
+from .storage import make_store
 from .storage.base import ObjectStore
-from .storage.local import LocalStore
 
 SEED = Path("seed/universe.csv")
 STATE = Path(".cache/backfill_state.json")
@@ -182,7 +182,7 @@ def run(
         print("nothing to do")
         return []
 
-    store = LocalStore(store_root)
+    store = make_store(store_root)
     boundary = boundary or date.today().year
     state = _load_state() if resume else {}
 
@@ -251,7 +251,8 @@ def _write_run_summary(store: ObjectStore, results: list[ItemResult], *, elapsed
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--limit", type=int, default=50)
-    ap.add_argument("--store", default=".data/r2")
+    ap.add_argument("--store", default=".data/r2",
+                    help='filesystem path, or "r2" to use the bucket from the environment')
     ap.add_argument("--slug", action="append", help="backfill specific slugs only")
     ap.add_argument("--no-resume", dest="resume", action="store_false",
                     help="re-fetch instruments already marked ok")

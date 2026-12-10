@@ -1,0 +1,97 @@
+from datetime import date
+from decimal import Decimal as D
+
+from pricedb.eod import merge_bars, update_variant
+from pricedb.history import NATIVE, key_series, read_series, write_variant
+from pricedb.models import DailyBar
+from pricedb.storage.local import LocalStore
+
+
+def bar(d: date, close: str) -> DailyBar:
+    return DailyBar(d, close=D(close), open=D("1"), high=D("2"), low=D("0.5"),
+                    adj_close=D(close), volume=10)
+
+
+def test_merge_prefers_incoming_and_stays_sorted():
+    existing = [bar(date(2026, 1, 2), "10"), bar(date(2026, 1, 3), "11")]
+    incoming = [bar(date(2026, 1, 3), "99"), bar(date(2026, 1, 4), "12")]
+    merged = merge_bars(existing, incoming)
+    assert [b.trade_date.day for b in merged] == [2, 3, 4]
+    assert merged[1].close == D("99"), "a restated day must win"
+
+
+def test_merge_is_idempotent():
+    bars = [bar(date(2026, 1, 2), "10")]
+    assert merge_bars(bars, bars) == bars
+
+
+def test_eod_rewrites_recent_only_and_leaves_full_untouched(tmp_path):
+    """A realistic series: the byte saving only shows once `full` dwarfs gzip's header."""
+    store = LocalStore(tmp_path)
+    deep = [bar(date(y, m, 1), f"{100 + m}") for y in range(2010, 2026) for m in range(1, 13)]
+    current = [bar(date(2026, 1, 2), "7")]
+    write_variant(store, "s", NATIVE, deep + current, boundary=2026)
+
+    full_before = store.get(key_series("s", NATIVE, "full"))
+    assert len(full_before) > 500, "need a non-trivial full member for this to mean anything"
+
+    summary, rolled, written = update_variant(
+        store, "s", NATIVE, [bar(date(2026, 1, 5), "8")], boundary=2026
+    )
+
+    assert not rolled
+    assert store.get(key_series("s", NATIVE, "full")) == full_before, "full must not change"
+    assert written < len(full_before) / 4, "the whole point of the split"
+    assert summary.rows == len(deep) + 2
+    assert summary.last_date == date(2026, 1, 5)
+
+    rows = read_series(store, "s", NATIVE)
+    assert [r[0] for r in rows[-3:]] == ["2025-12-01", "2026-01-02", "2026-01-05"]
+    assert rows[0][0] == "2010-01-01"
+
+
+def test_year_rollover_moves_last_years_bars_into_full(tmp_path):
+    store = LocalStore(tmp_path)
+    # Written while 2026 was current, so 2026 sits in `recent`.
+    write_variant(store, "s", NATIVE,
+                  [bar(date(2025, 5, 1), "5"), bar(date(2026, 6, 1), "6")], boundary=2026)
+
+    # First run of 2027: the boundary advances and 2026 must migrate into `full`.
+    summary, rolled, _ = update_variant(
+        store, "s", NATIVE, [bar(date(2027, 1, 4), "7")], boundary=2027
+    )
+    assert rolled is True
+    assert summary.rows == 3
+
+    rows = read_series(store, "s", NATIVE)
+    assert [r[0] for r in rows] == ["2025-05-01", "2026-06-01", "2027-01-04"]
+
+    # recent now holds 2027 alone; everything older is in full.
+    import gzip
+
+    from pricedb.history import decode_rows
+    recent = decode_rows(gzip.decompress(store.get(key_series("s", NATIVE, "recent"))))
+    assert [r[0] for r in recent] == ["2027-01-04"]
+
+
+def test_update_into_an_empty_store_creates_the_variant(tmp_path):
+    store = LocalStore(tmp_path)
+    summary, rolled, _ = update_variant(
+        store, "new", NATIVE, [bar(date(2026, 3, 2), "4")], boundary=2026
+    )
+    assert not rolled and summary.rows == 1
+    assert read_series(store, "new", NATIVE)[0][0] == "2026-03-02"
+
+
+def test_read_modify_write_does_not_corrupt_decimals(tmp_path):
+    """json.loads would return floats; the decoder must preserve exact written values."""
+    store = LocalStore(tmp_path)
+    precise = DailyBar(date(2026, 1, 2), close=D("104.572502"), open=D("105.139999"),
+                       high=D("106.4525"), low=D("104.434998"),
+                       adj_close=D("104.572502"), volume=284105)
+    write_variant(store, "p", NATIVE, [precise], boundary=2026)
+    update_variant(store, "p", NATIVE, [bar(date(2026, 1, 5), "1")], boundary=2026)
+
+    rows = read_series(store, "p", NATIVE)
+    assert str(rows[0][4]) == "104.572502"
+    assert str(rows[0][1]) == "105.139999"

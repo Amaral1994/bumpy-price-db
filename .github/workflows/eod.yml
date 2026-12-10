@@ -1,0 +1,57 @@
+name: Daily EOD
+
+# Runs after the US close. Market close is 21:00 UTC in winter and 20:00 in summer, so
+# 23:00 UTC clears both with margin. GitHub cron is best-effort and routinely fires late
+# or skips entirely, which is why the job re-reads a multi-day window and is idempotent
+# rather than assuming it ran yesterday.
+on:
+  schedule:
+    - cron: "0 23 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Fetch and report without writing"
+        type: boolean
+        default: false
+      limit:
+        description: "Instrument cap (blank = whole universe)"
+        type: string
+        default: ""
+
+# Never let two EOD runs overlap: both would read-modify-write the same recent objects.
+concurrency:
+  group: eod
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  eod:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: Run EOD
+        env:
+          PYTHONPATH: src
+          # DATABASE_URL must be the Supabase SESSION POOLER URI. The direct connection
+          # is IPv6-only on the free plan and Actions runners are IPv4-only.
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: |
+          python -m pricedb.eod \
+            --store r2 \
+            ${{ inputs.dry_run && '--dry-run' || '' }} \
+            ${{ inputs.limit && format('--limit {0}', inputs.limit) || '' }}

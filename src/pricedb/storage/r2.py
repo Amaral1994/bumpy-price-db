@@ -12,6 +12,20 @@ import os
 
 from .base import StoredObject
 
+REQUIRED_ENV = ("R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET")
+
+
+def _require(name: str) -> str:
+    """Fail with the variable name rather than a bare KeyError from deep in a job."""
+    value = os.environ.get(name)
+    if not value:
+        missing = [n for n in REQUIRED_ENV if not os.environ.get(n)]
+        raise RuntimeError(
+            f"{name} is not set. Missing R2 settings: {', '.join(missing)}. "
+            "See docs/SETUP.md; in CI these come from GitHub Secrets."
+        )
+    return value
+
 
 class R2Store:
     def __init__(
@@ -24,13 +38,13 @@ class R2Store:
     ) -> None:
         import boto3
 
-        self.bucket = bucket or os.environ["R2_BUCKET"]
-        account = account_id or os.environ["R2_ACCOUNT_ID"]
+        self.bucket = bucket or _require("R2_BUCKET")
+        account = account_id or _require("R2_ACCOUNT_ID")
         self._client = boto3.client(
             "s3",
             endpoint_url=f"https://{account}.r2.cloudflarestorage.com",
-            aws_access_key_id=access_key_id or os.environ["R2_ACCESS_KEY_ID"],
-            aws_secret_access_key=secret_access_key or os.environ["R2_SECRET_ACCESS_KEY"],
+            aws_access_key_id=access_key_id or _require("R2_ACCESS_KEY_ID"),
+            aws_secret_access_key=secret_access_key or _require("R2_SECRET_ACCESS_KEY"),
             region_name="auto",
         )
 

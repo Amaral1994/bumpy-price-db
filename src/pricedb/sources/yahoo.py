@@ -13,7 +13,7 @@ from __future__ import annotations
 import random
 import time
 import warnings
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation, localcontext
 
 from ..models import CorporateAction, DailyBar, IntradayBar, Quote, SourceCurrency
@@ -166,10 +166,94 @@ class YahooSource(PriceSource):
         except SourceError:
             return None
 
-    # ------------------------------------------------- P3 / P4, deliberately absent
+    # ------------------------------------------------------------------ P3 surface
+
+    def get_daily_window(
+        self, symbols: list[str], *, start: date, end: date, chunk: int = 100,
+        retry_singles: bool = True,
+    ) -> dict[str, list[DailyBar]]:
+        """Daily bars per symbol over [start, end], batched.
+
+        The EOD job fetches a short window rather than a single day on purpose: GitHub
+        cron is best-effort and skips firings outright, so re-reading the last few days
+        makes a missed run self-healing instead of leaving a permanent hole.
+        """
+        import pandas as pd
+        import yfinance as yf
+
+        out: dict[str, list[DailyBar]] = {s: [] for s in symbols}
+        for i in range(0, len(symbols), chunk):
+            batch = symbols[i : i + chunk]
+            frame = self._retry(
+                f"download({len(batch)} symbols)",
+                lambda b=batch: yf.download(
+                    b, start=start, end=end + timedelta(days=1), interval="1d",
+                    auto_adjust=False, actions=False, progress=False, threads=True,
+                    group_by="column",
+                ),
+            )
+            if frame is None or frame.empty:
+                continue
+
+            multi = isinstance(frame.columns, pd.MultiIndex)
+            for symbol in batch:
+                try:
+                    cols = {
+                        field: (
+                            frame[(field, symbol)] if multi else frame[field]
+                        )
+                        for field in ("Open", "High", "Low", "Close", "Adj Close", "Volume")
+                    }
+                except KeyError:
+                    continue      # symbol absent from this response; rule 12
+                for ts in frame.index:
+                    close = _dec(cols["Close"].get(ts))
+                    if close is None:
+                        continue
+                    volume = _dec(cols["Volume"].get(ts), quantize=False)
+                    out[symbol].append(
+                        DailyBar(
+                            trade_date=ts.date() if hasattr(ts, "date") else ts,
+                            open=_dec(cols["Open"].get(ts)),
+                            high=_dec(cols["High"].get(ts)),
+                            low=_dec(cols["Low"].get(ts)),
+                            close=close,
+                            adj_close=_dec(cols["Adj Close"].get(ts)),
+                            volume=int(volume) if volume is not None else None,
+                            source=self.code,
+                        )
+                    )
+        # yf.download intermittently omits symbols that fetch fine on their own —
+        # GALP.LS was dropped from a mixed batch, then returned 6 bars on retry. The
+        # window re-read would heal it next run, but one cheap retry completes today.
+        missing = [s for s, bars in out.items() if not bars]
+        if missing and retry_singles:
+            recovered = 0
+            for symbol in missing:
+                try:
+                    bars = self.get_daily_history(symbol, start=start, end=end)
+                except SourceError:
+                    continue
+                if bars:
+                    out[symbol] = bars
+                    recovered += 1
+            if recovered:
+                print(f"    recovered {recovered}/{len(missing)} symbols individually")
+
+        for bars in out.values():
+            bars.sort(key=lambda b: b.trade_date)
+        return out
 
     def get_daily_bars(self, symbols: list[str], on: date) -> dict[str, DailyBar]:
-        raise NotImplementedError("EOD batch fetch lands in P3")
+        """One specific trade date per symbol. Symbols whose exchange was shut are absent."""
+        window = self.get_daily_window(symbols, start=on, end=on)
+        return {
+            symbol: bars[-1]
+            for symbol, bars in window.items()
+            if bars and bars[-1].trade_date == on
+        }
+
+    # ------------------------------------------------- P4, deliberately absent
 
     def get_intraday_bars(self, symbols: list[str]) -> dict[str, list[IntradayBar]]:
         raise NotImplementedError("intraday lands in P4")

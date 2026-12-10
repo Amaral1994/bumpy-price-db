@@ -67,8 +67,38 @@ def encode_rows(bars: list[DailyBar]) -> bytes:
 
 
 def decode_rows(body: bytes) -> list[list[object]]:
-    """Parse an NDJSON body. Used by tests and the housekeeping job, never at the edge."""
-    return [json.loads(line) for line in body.decode().splitlines() if line.strip()]
+    """Parse an NDJSON body. Used by the EOD merge and tests, never at the edge.
+
+    `parse_float=Decimal` matters: plain json.loads would turn exactly-written decimals
+    back into binary floats, so a read-modify-write cycle would corrupt stored prices.
+    """
+    return [
+        json.loads(line, parse_float=Decimal)
+        for line in body.decode().splitlines()
+        if line.strip()
+    ]
+
+
+def rows_to_bars(rows: list[list[object]], *, source: str = "") -> list[DailyBar]:
+    """Inverse of encode_rows, for the EOD read-modify-write of the recent member."""
+    out = []
+    for r in rows:
+        out.append(
+            DailyBar(
+                trade_date=date.fromisoformat(str(r[0])),
+                open=_as_dec(r[1]), high=_as_dec(r[2]), low=_as_dec(r[3]),
+                close=_as_dec(r[4]), adj_close=_as_dec(r[5]),
+                volume=int(r[6]) if r[6] is not None else None,
+                source=source,
+            )
+        )
+    return out
+
+
+def _as_dec(value: object) -> Decimal | None:
+    if value is None:
+        return None
+    return value if isinstance(value, Decimal) else Decimal(str(value))
 
 
 def gzip_bytes(data: bytes) -> bytes:
