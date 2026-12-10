@@ -1,0 +1,211 @@
+"""Build seed/universe.csv — the instrument universe.
+
+Composition (see seed/README.md for provenance and counts):
+    US stocks     S&P 500 + Nasdaq-100 tickers, joined to Nasdaq listings for MIC
+    EU stocks     national blue-chip indices, each with an unambiguous venue
+    US ETFs       Nasdaq ETF list, top N by average dollar volume
+    UCITS ETFs    Xetra ETF lines (authoritative ISIN + currency), top N by dollar volume
+
+Identity comes from OpenFIGI (rule 4). Rows that fail to resolve are written to
+seed/unresolved.csv rather than guessed at, and never enter the universe.
+
+    python -m pricedb.universe.build --us-etfs 300 --ucits-etfs 300
+"""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+import pandas as pd
+
+from ..identifiers import isin_valid
+from . import figi, liquidity, sources
+from .mics import EXCHANGES, yahoo_symbol
+
+SEED = Path("seed/universe.csv")
+UNRESOLVED = Path("seed/unresolved.csv")
+
+STOOQ_SUFFIX = {
+    "XNYS": ".us", "XNAS": ".us", "XASE": ".us", "ARCX": ".us",
+    "XETR": ".de", "XLON": ".uk", "XPAR": ".fr", "XAMS": ".nl", "XBRU": ".be",
+    "XLIS": ".pt", "MTAA": ".it", "XMAD": ".es", "XSWX": ".ch", "XSTO": ".se",
+    "XCSE": ".dk", "XHEL": ".fi", "XOSL": ".no", "XWBO": ".at", "XDUB": ".ie",
+    "XWAR": ".pl", "XPRA": ".cz",
+}
+
+
+def _val(x: object) -> str | None:
+    """Normalise a possibly-missing cell to a clean string or None.
+
+    pandas yields NaN for absent cells, and NaN is *truthy* — so `row.currency or default`
+    silently keeps the NaN. That bug left 1,487 of 1,749 seed rows with no currency.
+    """
+    if x is None or (isinstance(x, float) and pd.isna(x)):
+        return None
+    s = str(x).strip()
+    return s or None
+
+
+def _collect_us_stocks() -> pd.DataFrame:
+    members: set[str] = set()
+    for spec in sources.US_INDICES:
+        df = sources.wikipedia_index(spec)
+        print(f"  {spec.name:12} {len(df):5} tickers")
+        members |= set(df["ticker"])
+
+    listings = sources.nasdaq_us_listings()
+
+    # Nasdaq-100 proxy: largest Nasdaq-listed names by market cap (see sources.US_INDICES).
+    ndx = (
+        listings[listings["mic"] == "XNAS"]
+        .sort_values("marketCap", ascending=False)
+        .head(sources.NDX_PROXY_SIZE)
+    )
+    print(f"  {'Nasdaq-100*':12} {len(ndx):5} tickers  (top-marketcap proxy)")
+    members |= set(ndx["symbol"])
+
+    hit = listings[listings["symbol"].isin(members)].copy()
+    hit = hit.sort_values("marketCap", ascending=False).drop_duplicates("symbol")
+    print(f"  matched to Nasdaq listings: {len(hit)}/{len(members)}")
+    return pd.DataFrame({
+        "ticker": hit["symbol"],
+        "name": hit["name"].str.replace(r"\s+(Common Stock|Class [A-Z]).*$", "", regex=True),
+        "mic": hit["mic"],
+        "source_list": "sp500+ndx100",
+    })
+
+
+def _collect_eu_stocks() -> pd.DataFrame:
+    rows = []
+    for spec in sources.EU_INDICES:
+        df = sources.wikipedia_index(spec)
+        print(f"  {spec.name:12} {len(df):5} tickers  ({spec.mic})")
+        if df.empty:
+            continue
+        df = df.assign(source_list=spec.name.lower().replace(" ", ""))
+        rows.append(df[["ticker", "name", "mic", "source_list"]])
+    if not rows:
+        return pd.DataFrame(columns=["ticker", "name", "mic", "source_list"])
+    out = pd.concat(rows, ignore_index=True)
+    return out.drop_duplicates(subset=["ticker", "mic"]).reset_index(drop=True)
+
+
+def _collect_us_etfs(top: int) -> pd.DataFrame:
+    cands = sources.nasdaq_us_etfs()
+    print(f"  Nasdaq ETF candidates: {len(cands)}")
+    adv = liquidity.average_dollar_volume(cands["symbol"].tolist())
+    cands = cands.assign(adv=adv.values).dropna(subset=["adv"])
+    cands = cands.sort_values("adv", ascending=False).head(top)
+    print(f"  kept top {len(cands)} by average dollar volume")
+    # Nasdaq's screener does not say which venue; most US ETFs list on NYSE Arca.
+    return pd.DataFrame({
+        "ticker": cands["symbol"], "name": cands["name"],
+        "mic": "ARCX", "source_list": "us_etf_top",
+    })
+
+
+def _collect_ucits_etfs(top: int) -> pd.DataFrame:
+    xetra = sources.xetra_instruments()
+    etfs = xetra[xetra["xetra_type"] == "ETF"].copy()
+    print(f"  Xetra ETF lines: {len(etfs)} ({etfs['isin'].nunique()} ISINs)")
+    ysyms = [yahoo_symbol(t, "XETR") for t in etfs["ticker"]]
+    adv = liquidity.average_dollar_volume(ysyms)
+    etfs = etfs.assign(adv=adv.values).dropna(subset=["adv"])
+    etfs = etfs.sort_values("adv", ascending=False).head(top)
+    print(f"  kept top {len(etfs)} by average dollar volume")
+    return pd.DataFrame({
+        "ticker": etfs["ticker"], "name": etfs["name"], "mic": "XETR",
+        "isin": etfs["isin"], "currency": etfs["currency"], "source_list": "ucits_etf_top",
+    })
+
+
+def build(us_etfs: int, ucits_etfs: int) -> pd.DataFrame:
+    print("US stocks")
+    us = _collect_us_stocks()
+    print("EU stocks")
+    eu = _collect_eu_stocks()
+    print("US ETFs")
+    ue = _collect_us_etfs(us_etfs)
+    print("UCITS ETFs")
+    uc = _collect_ucits_etfs(ucits_etfs)
+
+    cand = pd.concat([us, eu, ue, uc], ignore_index=True)
+    for col in ("isin", "currency"):
+        if col not in cand:
+            cand[col] = None
+    cand = cand.drop_duplicates(subset=["ticker", "mic"]).reset_index(drop=True)
+    print(f"\ncandidates before identity resolution: {len(cand)}")
+
+    print("\nResolving identity via OpenFIGI")
+    ident = figi.resolve(list(zip(cand["ticker"], cand["mic"], strict=True)))
+
+    recs, bad = [], []
+    for row in cand.itertuples(index=False):
+        info = ident.get((row.ticker, row.mic), {})
+        cfigi, stype = info.get("composite_figi"), info.get("security_type")
+        itype = figi.classify(stype)
+        if not cfigi or not itype:
+            bad.append({"ticker": row.ticker, "mic": row.mic, "source_list": row.source_list,
+                        "composite_figi": cfigi, "security_type": stype,
+                        "reason": "no_figi" if not cfigi else f"type_not_wanted:{stype}"})
+            continue
+        ex = EXCHANGES[row.mic]
+
+        # Only keep an ISIN that actually validates. A structurally valid but wrong ISIN
+        # is worse than none at all (see CLAUDE.md on yfinance.isin).
+        isin = _val(row.isin)
+        if isin and not isin_valid(isin):
+            bad.append({"ticker": row.ticker, "mic": row.mic, "source_list": row.source_list,
+                        "composite_figi": cfigi, "security_type": stype,
+                        "reason": f"isin_invalid:{isin}"})
+            isin = None
+
+        recs.append({
+            "slug": f"{cfigi}-{row.mic}".lower(),
+            "composite_figi": cfigi,
+            "mic": row.mic,
+            "figi": info.get("figi"),
+            "share_class_figi": info.get("share_class_figi"),
+            "mic_segment": None,
+            "isin": isin,
+            "symbol": row.ticker,
+            "name": (_val(row.name) or info.get("name") or "").strip()[:200],
+            "type": itype,
+            "country": ex.country,
+            "currency": _val(row.currency) or ex.currency,
+            "price_unit": ex.price_unit,
+            "timezone": ex.timezone,
+            "calendar": ex.calendar,
+            "yahoo_symbol": yahoo_symbol(row.ticker, row.mic),
+            "stooq_symbol": f"{row.ticker.lower()}{STOOQ_SUFFIX.get(row.mic, '')}",
+            "source_list": row.source_list,
+        })
+
+    uni = pd.DataFrame(recs).drop_duplicates(subset=["slug"]).reset_index(drop=True)
+    SEED.parent.mkdir(exist_ok=True)
+    uni.to_csv(SEED, index=False)
+    pd.DataFrame(bad).to_csv(UNRESOLVED, index=False)
+    return uni
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--us-etfs", type=int, default=300)
+    ap.add_argument("--ucits-etfs", type=int, default=300)
+    args = ap.parse_args()
+
+    uni = build(args.us_etfs, args.ucits_etfs)
+
+    print(f"\n{'=' * 60}\nuniverse: {len(uni)} listings -> {SEED}")
+    print(f"\nby type:\n{uni['type'].value_counts().to_string()}")
+    print(f"\nby MIC:\n{uni['mic'].value_counts().to_string()}")
+    print(f"\nby currency:\n{uni['currency'].value_counts().to_string()}")
+    print(f"\nISIN present: {uni['isin'].notna().sum()}/{len(uni)}")
+    print(f"share_class_figi present: {uni['share_class_figi'].notna().sum()}/{len(uni)}")
+    dup = uni[uni["share_class_figi"].notna()].duplicated("share_class_figi", keep=False).sum()
+    print(f"rows sharing a share class (cross-listings): {dup}")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,171 @@
+# CLAUDE.md
+
+## Project
+
+A $0/month cloud price database plus a read API, feeding a **public** investment-tracking
+mobile app. Stocks and ETFs only (US + European exchanges), native trading currency, maximum
+available daily history, plus FX rates so the app can convert.
+
+`BRIEF.md` is the source of **requirements**. This file is the source of **rules**. Where they
+conflict, this file wins — it carries the corrections found during the P0 research pass.
+
+## Architecture (settled 4 Dec 2026)
+
+- **GitHub Actions** (public repo, Python) runs backfill / daily EOD / `*/30` intraday jobs.
+- **Cloudflare R2** is the system of record for history:
+  `history/{instrument_id}/{cur}.full.ndjson.gz` + `.recent.ndjson.gz`, `cur ∈ {native,USD,EUR,GBP}`,
+  plus `manifest.json`. Split full/recent so EOD rewrites ~2 KB, not ~70 KB. Concatenated gzip
+  members are a valid gzip stream (RFC 1952), so the read path streams both bodies back to back
+  with **zero decompression**.
+- **Supabase Postgres** holds only hot data: `instruments`, `latest_quote`, `daily_prices` (2y),
+  `intraday_bars` (5d), `fx_daily`, `fx_latest`, `corporate_actions`, `job_runs`.
+- **Cloudflare Pages Function on `*.pages.dev`** is the public read API. Chosen over a Worker
+  because the Cache API is a **no-op on `workers.dev`** — it only works on custom domains and
+  `*.pages.dev`. Keep routing and cache logic behind a thin seam: a custom domain is coming, and
+  the move must be a config change, not a rewrite.
+
+## Hard rules
+
+1. **$0/month.** Raise anything that could cost money or breach a free limit *before* doing it.
+2. **No secrets in code.** GitHub Secrets / Cloudflare secrets only. The repo is public — never
+   use `pull_request_target` or `workflow_run` with secrets.
+3. **Every source sits behind the `PriceSource` adapter interface.** No provider call outside an adapter.
+4. **`(compositeFIGI, MIC)` is the stable natural key.** Amended 5 Dec 2026 — the original
+   `(ISIN, MIC)` is unobtainable on free sources (see gotchas). `share_class_figi` links
+   cross-listings of the same fund; `isin` is a **nullable enrichment column**, never a key.
+   Provider symbols (`yahoo_symbol`, `stooq_symbol`, …) are mapping columns only, never keys.
+   This is what makes swapping in a licensed provider possible without re-deriving instrument ids.
+   **`slug` is immutable once assigned** — R2 object paths depend on it.
+5. **Every price row records its `source`.**
+6. **Never overwrite good data with empty, zero, or negative values.** Validate first; flag
+   >50% day-over-day moves for review instead of writing them blind.
+7. **Normalise GBp → GBP *before* any FX conversion.** Getting this order wrong makes every
+   LSE price 100× wrong in every converted variant.
+8. **R2 is the system of record for history; Postgres holds only the hot slice.**
+9. **`/v1/history` never reads Postgres.** Supabase's 5 GB egress is the binding limit, not the
+   500 MB of storage.
+10. **The read path stays near-zero CPU.** Edge CPU is 10 ms and not configurable on free. Stream
+    gzip bytes; never parse or re-serialise in the edge function.
+11. **Gzipped NDJSON. No Parquet.** Parquet parsing will not fit in 10 ms.
+12. **One failing source or ticker never fails a whole job.** Retries, partial success, clear logs,
+    a `job_runs` entry every time.
+
+## Budget ledger
+
+Verified against provider docs on 4 Dec 2026. Re-verify before relying on any of it.
+Update "Using" as the system grows.
+
+| Resource | Free limit | Using | Notes |
+|---|---|---|---|
+| Supabase DB size | 500 MB / project | ~0 | est. **~200 MB** at 1,648 listings, 2y daily |
+| Supabase active projects | 2 | — | app may claim the 2nd → no staging |
+| Supabase DB egress | 5 GB/mo | — | **the real ceiling**: ≈870k origin quote reads/mo |
+| Supabase backups | none on free | — | R2 is the backup; dump metadata nightly |
+| R2 storage | 10 GB-month | ~0 | est. **~430 MB** (1,648 listings, 4 currency variants) |
+| R2 Class A (writes) | 1M/mo | ~0 | est. **~181k/mo (18%)** at 1,648 listings |
+| R2 Class B (reads) | 10M/mo | — | egress itself is free |
+| Pages/Workers requests | 100k/day (resets 00:00 UTC) | — | ≈5,000 DAU at 20 calls/user; **over = API errors all day** |
+| Pages/Workers CPU | 10 ms, not configurable | — | drives rules 10 and 11 |
+| Subrequests | 50/request | — | Cache API calls count against this |
+| KV | 1 GB, 100k reads/day, **1,000 writes/day** | — | config only — cannot hold quotes |
+| D1 | 5 GB, 5M rows read/day, **100k rows written/day** | — | weak Plan B: backfill alone would take ~80 days |
+| GitHub Actions | free on public repo + standard runners | — | does not consume the $12/mo allowance |
+| Frankfurter | no key, no quota | ~0 | commercial use permitted; self-hostable via Docker |
+| Stooq | key via CAPTCHA, undocumented daily cap | — | bulk ZIPs at `stooq.com/db/h/` for backfill |
+| OpenFIGI | 10 jobs/req, 25 req/min, no key | 1,847 lookups (cached) | identity resolution; ~8 min for the universe |
+| Alpha Vantage | 25/day (5/min) | — | fallback / spot check only |
+| Twelve Data | 800/day (8/min) | — | fallback / spot check only |
+
+## Known gotchas
+
+- **Minor currency units:** LSE quotes GBp (pence), not GBP. Also ILA (Israel) and ZAc (South
+  Africa). Store `price_unit` per instrument and normalise consistently. Yahoo is inconsistent
+  about this for some LSE-listed ETFs — sanity-check against ISIN peers.
+- **Converted history is shorter than native history.** Frankfurter's EUR series starts
+  1999-01-04. A stock with history from 1962 has ~37y native but only ~27y in EUR. **Each
+  currency variant carries its own `first_date`**, and `API.md` must say so, or the app will
+  silently render truncated charts.
+- **One ETF, many listings.** The same fund on Xetra/LSE/Euronext in different currencies is a
+  separate instrument each. Link them via ISIN.
+- **Trading days differ by exchange.** Use exchange-local trade dates and per-exchange holiday
+  calendars (`exchange_calendars`).
+- **Raw and adjusted close are both stored.** Apply splits retroactively when they arrive.
+- **GitHub cron is best-effort.** 10–30 min delays and outright skipped firings are routine —
+  hence `*/30` during market hours, not hourly, for the ≤60 min freshness goal.
+- **Scheduled workflows auto-disable after 60 days** of repo inactivity on public repos. Keep-alive needed.
+- **yfinance 429s are mostly fingerprinting, not volume.** Pin yfinance ≥1.8.0 with curl_cffi
+  ≥0.17 (Chrome impersonation) rather than over-engineering rate-limit avoidance. Keep jittered
+  backoff anyway.
+- **`yfinance.isin` is poison — never use it.** Measured 5 Dec 2026: 27% coverage, and three of
+  four non-US "hits" were check-digit-*valid* ISINs for unrelated securities (ASML.AS → an
+  Argentine ISIN, LVMH and ING → Canadian ones, ENI.MI → malformed). It is a fuzzy Yahoo symbol
+  search returning the first match. US tickers happen to resolve; nothing else can be trusted.
+- **No free bulk ISIN source exists for the full universe.** Wikipedia constituent tables carry
+  no ISIN at all. Xetra publishes an authoritative file (below). Euronext's instrument endpoint is
+  behind antibot protection. LSE and SIX have no free bulk route. US ISIN requires CUSIP, which is
+  licensed. Hence the rule 4 amendment.
+- **(ISIN, MIC) is not unique even where ISIN is known.** Measured 5 Dec 2026: four Amundi/BNP
+  ETFs each run two Xetra lines under one ISIN, differing only in trading currency
+  (IE0003XJA0J9 trades as WEBN in EUR and WEBQ in USD, both on XETR), each with its own
+  compositeFIGI. The second, independent reason rule 4 keys on FIGI.
+- **ISIN reference data is itself licensed** by national numbering agencies. FIGI is an open
+  standard, free to redistribute — one less licensing exposure for a public API.
+- **OpenFIGI: 10 jobs per request, 25 requests/min, no key needed.** Exceeding 10 returns HTTP 413.
+  Whole universe resolves in ~8 min. A free key raises the batch to 100 if that ever matters.
+- **OpenFIGI needs *segment* MICs for US names.** The operating MIC `XNAS` returns no match;
+  `XNGS` (Nasdaq Global Select) or `exchCode: "US"` works. Store the operating MIC in `mic` and
+  keep the segment MIC separately when they differ.
+- **`securityType` from OpenFIGI gives the stock/ETF flag authoritatively** (`Common Stock` vs
+  `ETP`) — don't infer type from the ticker or the index list it came from.
+- **The Xetra reference CSV URL is a rotating blob path** on cashmarket.deutsche-boerse.com and the
+  instruments page intermittently renders without the link. Resolve it by scraping every `.csv`
+  href, retry on miss, and treat a stale cached copy as acceptable.
+- **Supabase exposes `public` tables to the `anon` key by default.** RLS must be enabled on every
+  table with read-only policies; all writes go through `service_role` from GitHub Actions only.
+- **Licensing:** Yahoo's and Stooq's terms forbid redistribution; serving their data through a
+  public API is accepted risk per `BRIEF.md` §2. Rules 3–5 exist so a licensed provider can
+  replace them without a schema or API change.
+
+## Phases
+
+| Phase | Scope |
+|---|---|
+| P0 | Verify free-tier limits and source status; settle architecture, universe, sizes |
+| P1 | Repo, schema, instrument universe seed (~1,900 listings) |
+| P2 | Source adapters + backfill to R2/Postgres (start ~50 tickers, then scale) |
+| P3 | Daily EOD job + FX |
+| P4 | Intraday job (`*/30` during market hours) |
+| P5 | Pages Function read API + caching + OpenAPI + `API.md` |
+| P6 | Monitoring, housekeeping, README for a non-expert |
+
+Each phase must end with a working, testable result.
+
+## Progress
+
+**Update this section at the end of every phase, before reporting the phase complete.**
+
+| Phase | Status | Date | Notes |
+|---|---|---|---|
+| P0 research & architecture | ✅ done | 2026-12-04 | Limits verified. 3 structural fixes vs brief: Pages Function over `workers.dev` (Cache API no-op), R2 never public (`r2.dev` uncached/dev-only), NDJSON over Parquet (10 ms CPU). Universe recomputed to ~1,900 (brief said 2,000–2,500); history ~8M rows (brief said 10M+). |
+| P1 repo, schema, seed | ✅ done | 2026-12-05 | Schema: 10 tables, RLS on all, rule 6 enforced by CHECKs. Seed: **1,648 listings** (1,086 stock / 562 ETF) from S&P 500 + Nasdaq-100 proxy + 14 European indices + 300 US ETFs + 262 UCITS ETFs. 34 tests pass. Rule 4 amended to FIGI — see below. Shortfall vs the ~1,900 target is documented in `seed/README.md`. |
+| P2 adapters + backfill | not started | — | |
+| P3 daily EOD + FX | not started | — | |
+| P4 intraday | not started | — | |
+| P5 read API | not started | — | |
+| P6 monitoring & docs | not started | — | |
+
+### Open items
+
+- [ ] **Run the `*.pages.dev` cache smoke test.** Built and ready at
+      `infra/pages-cache-smoke/` + `scripts/smoke_cache.sh`; needs a Cloudflare login, which
+      this environment has no credentials for. Must pass before any P5 API code.
+- [ ] **Will the mobile app also use Supabase?** If yes, both free project slots are consumed and
+      there is no staging project — dev becomes local Postgres in Docker. The schema already
+      creates the `anon` role when absent, so it applies to a bare Postgres unchanged.
+- [ ] **Apply `0001_init.sql` to a real database.** Parser-validated with libpg_query, but never
+      executed — no Supabase project or local Postgres exists yet.
+- [ ] **P2 must reconcile `currency` and `price_unit` against the price source.** Outside the 262
+      Xetra rows both are venue defaults, and 246 LSE rows are marked `minor` on that basis.
+      Rule 7 makes a wrong unit a 100x error in every converted variant.
+- [ ] **Improve Nordic/Belgian resolution.** OMX Stockholm 30 yields 8 of 30 (Swedish share-class
+      ticker format) and BEL 20 yields 11 of 21 (stale Wikipedia table).

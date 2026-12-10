@@ -1,0 +1,20 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# Secrets — rule 2: never commit these
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Local caches of upstream reference files (re-fetchable, not source)
+.cache/
+
+# OS
+.DS_Store

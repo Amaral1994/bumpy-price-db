@@ -1,0 +1,200 @@
+ticker,mic,source_list,composite_figi,security_type,reason
+SKHY,XNAS,sp500+ndx100,BBG0238L5JS9,ADR,type_not_wanted:ADR
+GOOGM,XNAS,sp500+ndx100,,,no_figi
+GOOGN,XNAS,sp500+ndx100,,,no_figi
+ASML,XNAS,sp500+ndx100,BBG000K6MRN4,NY Reg Shrs,type_not_wanted:NY Reg Shrs
+ARM,XNAS,sp500+ndx100,BBG01J1GXZF0,ADR,type_not_wanted:ADR
+METAM,XNAS,sp500+ndx100,,,no_figi
+SNY,XNAS,sp500+ndx100,BBG000BBD5N1,ADR,type_not_wanted:ADR
+PDD,XNAS,sp500+ndx100,BBG00LBLDDR2,ADR,type_not_wanted:ADR
+ARGX,XNAS,sp500+ndx100,BBG00GHB88X9,ADR,type_not_wanted:ADR
+BRKRP,XNAS,sp500+ndx100,,,no_figi
+NTES,XNAS,sp500+ndx100,BBG000BX72V8,ADR,type_not_wanted:ADR
+ONC,XNAS,sp500+ndx100,BBG00B6WF7T5,ADR,type_not_wanted:ADR
+HBANL,XNAS,sp500+ndx100,,,no_figi
+HEN3,XETR,dax,BBG000BC3925,Preference,type_not_wanted:Preference
+PAH3,XETR,dax,BBG000BCZ5F4,Preference,type_not_wanted:Preference
+VOW3,XETR,dax,BBG000BFCPY7,Preference,type_not_wanted:Preference
+ABN,XAMS,aex,BBG00BDTXC40,Dutch Cert,type_not_wanted:Dutch Cert
+ABLX,XBRU,bel20,,,no_figi
+BEFB,XBRU,bel20,,,no_figi
+NAT,XBRU,bel20,,,no_figi
+ELE,XBRU,bel20,,,no_figi
+ENGI,XBRU,bel20,,,no_figi
+GLPG,XBRU,bel20,,,no_figi
+INGA,XBRU,bel20,,,no_figi
+OME,XBRU,bel20,,,no_figi
+REC,XBRU,bel20,,,no_figi
+THR,XBRU,bel20,,,no_figi
+SONC,XLIS,psi,,,no_figi
+ALW,XLON,ftse100,BBG000BFH585,Closed-End Fund,type_not_wanted:Closed-End Fund
+AV,XLON,ftse100,,,no_figi
+BP,XLON,ftse100,,,no_figi
+BT.A,XLON,ftse100,,,no_figi
+EDV,XLON,ftse100,BBG000MF94V9,Closed-End Fund,type_not_wanted:Closed-End Fund
+FCIT,XLON,ftse100,BBG000BBM702,Closed-End Fund,type_not_wanted:Closed-End Fund
+JD,XLON,ftse100,,,no_figi
+NG,XLON,ftse100,,,no_figi
+PSH,XLON,ftse100,BBG00GLRPDL2,Closed-End Fund,type_not_wanted:Closed-End Fund
+PCT,XLON,ftse100,BBG000HHH6S1,Closed-End Fund,type_not_wanted:Closed-End Fund
+RR,XLON,ftse100,,,no_figi
+SMT,XLON,ftse100,BBG000BFZM24,Closed-End Fund,type_not_wanted:Closed-End Fund
+SN,XLON,ftse100,,,no_figi
+UU,XLON,ftse100,,,no_figi
+ADDT-B,XSTO,omxs30,,,no_figi
+ASSA-B,XSTO,omxs30,,,no_figi
+ATCO-A,XSTO,omxs30,,,no_figi
+EPI-A,XSTO,omxs30,,,no_figi
+ERIC-B,XSTO,omxs30,,,no_figi
+ESSITY-B,XSTO,omxs30,,,no_figi
+SHB-A,XSTO,omxs30,,,no_figi
+HM-B,XSTO,omxs30,,,no_figi
+HEXA-B,XSTO,omxs30,,,no_figi
+INDU-C,XSTO,omxs30,,,no_figi
+INVE-B,XSTO,omxs30,,,no_figi
+LIFCO-B,XSTO,omxs30,,,no_figi
+NIBE-B,XSTO,omxs30,,,no_figi
+NDA-SE,XSTO,omxs30,,,no_figi
+SAAB-B,XSTO,omxs30,,,no_figi
+SCA-B,XSTO,omxs30,,,no_figi
+SEB-A,XSTO,omxs30,,,no_figi
+SKA-B,XSTO,omxs30,,,no_figi
+SKF-B,XSTO,omxs30,,,no_figi
+SWED-A,XSTO,omxs30,,,no_figi
+TEL2-B,XSTO,omxs30,,,no_figi
+VOLV-B,XSTO,omxs30,,,no_figi
+KOJAMO,XHEL,omxh25,,,no_figi
+NDA-FI,XHEL,omxh25,,,no_figi
+ECV,XETR,mdax,,,no_figi
+FPE3,XETR,mdax,BBG000BD2L72,Preference,type_not_wanted:Preference
+JUN3,XETR,mdax,BBG000BBDB67,Preference,type_not_wanted:Preference
+3IN,XLON,ftse250,BBG000QZXZX3,Closed-End Fund,type_not_wanted:Closed-End Fund
+AAS,XLON,ftse250,BBG000C3P0J1,Closed-End Fund,type_not_wanted:Closed-End Fund
+ASL,XLON,ftse250,BBG000BC7G25,Closed-End Fund,type_not_wanted:Closed-End Fund
+ATT,XLON,ftse250,BBG000FZ8V17,Closed-End Fund,type_not_wanted:Closed-End Fund
+AO,XLON,ftse250,,,no_figi
+AIE,XLON,ftse250,BBG00L4K3VH4,Closed-End Fund,type_not_wanted:Closed-End Fund
+AGT,XLON,ftse250,BBG000BBG5F7,Closed-End Fund,type_not_wanted:Closed-End Fund
+BGFD,XLON,ftse250,BBG000BBNPZ3,Closed-End Fund,type_not_wanted:Closed-End Fund
+USA,XLON,ftse250,BBG00K8H5YG2,Closed-End Fund,type_not_wanted:Closed-End Fund
+BNKR,XLON,ftse250,BBG000C05777,Closed-End Fund,type_not_wanted:Closed-End Fund
+BHMG,XLON,ftse250,BBG000P75CZ6,Closed-End Fund,type_not_wanted:Closed-End Fund
+BPCR,XLON,ftse250,BBG00G407T17,Closed-End Fund,type_not_wanted:Closed-End Fund
+BRGE,XLON,ftse250,BBG000JPYR97,Closed-End Fund,type_not_wanted:Closed-End Fund
+BRSC,XLON,ftse250,BBG000BNNRV7,Closed-End Fund,type_not_wanted:Closed-End Fund
+BRWM,XLON,ftse250,BBG000BMR375,Closed-End Fund,type_not_wanted:Closed-End Fund
+BUT,XLON,ftse250,BBG000BFJBC5,Closed-End Fund,type_not_wanted:Closed-End Fund
+CLDN,XLON,ftse250,BBG000BDBP55,Closed-End Fund,type_not_wanted:Closed-End Fund
+CGT,XLON,ftse250,BBG000BFK7Z7,Closed-End Fund,type_not_wanted:Closed-End Fund
+CTY,XLON,ftse250,BBG000MG9X25,Closed-End Fund,type_not_wanted:Closed-End Fund
+CORD,XLON,ftse250,BBG00Z160FD9,Closed-End Fund,type_not_wanted:Closed-End Fund
+EDIN,XLON,ftse250,BBG000BFM339,Closed-End Fund,type_not_wanted:Closed-End Fund
+EWI,XLON,ftse250,BBG000C07NY0,Closed-End Fund,type_not_wanted:Closed-End Fund
+ESCT,XLON,ftse250,BBG000BLW4N1,Closed-End Fund,type_not_wanted:Closed-End Fund
+FCSS,XLON,ftse250,BBG000QRJMT1,Closed-End Fund,type_not_wanted:Closed-End Fund
+FEML,XLON,ftse250,BBG000BHNZS6,Closed-End Fund,type_not_wanted:Closed-End Fund
+FEV,XLON,ftse250,BBG000BCZ546,Closed-End Fund,type_not_wanted:Closed-End Fund
+FSV,XLON,ftse250,BBG000DY6352,Closed-End Fund,type_not_wanted:Closed-End Fund
+FGT,XLON,ftse250,BBG000BT9227,Closed-End Fund,type_not_wanted:Closed-End Fund
+FGEN,XLON,ftse250,BBG005ZHD4W4,Closed-End Fund,type_not_wanted:Closed-End Fund
+GCP,XLON,ftse250,BBG000BL2KG6,Closed-End Fund,type_not_wanted:Closed-End Fund
+GSCT,XLON,ftse250,BBG000BBQBS9,Closed-End Fund,type_not_wanted:Closed-End Fund
+UKW,XLON,ftse250,BBG0043PV6P7,Closed-End Fund,type_not_wanted:Closed-End Fund
+HANA,XLON,ftse250,BBG00Q400G92,Closed-End Fund,type_not_wanted:Closed-End Fund
+HVPE,XLON,ftse250,BBG000WCYX25,Closed-End Fund,type_not_wanted:Closed-End Fund
+HFEL,XLON,ftse250,BBG000BGD9Y0,Closed-End Fund,type_not_wanted:Closed-End Fund
+HSL,XLON,ftse250,BBG000JKSPS8,Closed-End Fund,type_not_wanted:Closed-End Fund
+HRI,XLON,ftse250,BBG000BBGZ43,Closed-End Fund,type_not_wanted:Closed-End Fund
+HGT,XLON,ftse250,BBG000F7JJP8,Closed-End Fund,type_not_wanted:Closed-End Fund
+HICL,XLON,ftse250,BBG00NR99VW7,Closed-End Fund,type_not_wanted:Closed-End Fund
+ICGT,XLON,ftse250,BBG000M8SJK3,Closed-End Fund,type_not_wanted:Closed-End Fund
+INPP,XLON,ftse250,BBG000Q4KRN5,Closed-End Fund,type_not_wanted:Closed-End Fund
+IAD,XLON,ftse250,BBG000FFDK28,Closed-End Fund,type_not_wanted:Closed-End Fund
+IGET,XLON,ftse250,BBG000GGWJL6,Closed-End Fund,type_not_wanted:Closed-End Fund
+JAM,XLON,ftse250,BBG000PHQJG7,Closed-End Fund,type_not_wanted:Closed-End Fund
+JCH,XLON,ftse250,BBG000BFN873,Closed-End Fund,type_not_wanted:Closed-End Fund
+JEMI,XLON,ftse250,BBG000BGFCR9,Closed-End Fund,type_not_wanted:Closed-End Fund
+JMGI,XLON,ftse250,BBG000BBSG97,Closed-End Fund,type_not_wanted:Closed-End Fund
+JEDT,XLON,ftse250,BBG000BFQRW0,Closed-End Fund,type_not_wanted:Closed-End Fund
+JEGI,XLON,ftse250,BBG01546WGB6,Closed-End Fund,type_not_wanted:Closed-End Fund
+JGGI,XLON,ftse250,BBG000BFPCV5,Closed-End Fund,type_not_wanted:Closed-End Fund
+JFJ,XLON,ftse250,BBG000K96Y79,Closed-End Fund,type_not_wanted:Closed-End Fund
+LWDB,XLON,ftse250,BBG000BFV4Z2,Closed-End Fund,type_not_wanted:Closed-End Fund
+MRC,XLON,ftse250,BBG000BFP9J6,Closed-End Fund,type_not_wanted:Closed-End Fund
+MRCH,XLON,ftse250,BBG000BFVW80,Closed-End Fund,type_not_wanted:Closed-End Fund
+MNKS,XLON,ftse250,BBG000BFVTP8,Closed-End Fund,type_not_wanted:Closed-End Fund
+MUT,XLON,ftse250,BBG000BFWBG6,Closed-End Fund,type_not_wanted:Closed-End Fund
+MYI,XLON,ftse250,BBG000BFWJ15,Closed-End Fund,type_not_wanted:Closed-End Fund
+NBPE,XLON,ftse250,BBG000VW8LZ1,Closed-End Fund,type_not_wanted:Closed-End Fund
+NAIT,XLON,ftse250,BBG000BZZ5L6,Closed-End Fund,type_not_wanted:Closed-End Fund
+NAS,XLON,ftse250,BBG000BXK626,Closed-End Fund,type_not_wanted:Closed-End Fund
+OCI,XLON,ftse250,BBG000RQ86N5,Closed-End Fund,type_not_wanted:Closed-End Fund
+PHI,XLON,ftse250,BBG000BBCXY9,Closed-End Fund,type_not_wanted:Closed-End Fund
+PINT,XLON,ftse250,BBG012XDPC78,Closed-End Fund,type_not_wanted:Closed-End Fund
+PIN,XLON,ftse250,BBG000BGV1G7,Closed-End Fund,type_not_wanted:Closed-End Fund
+PEY,XLON,ftse250,BBG000D3G5Z1,Closed-End Fund,type_not_wanted:Closed-End Fund
+PPET,XLON,ftse250,BBG000CW98J8,Closed-End Fund,type_not_wanted:Closed-End Fund
+PNL,XLON,ftse250,BBG000BFX4C5,Closed-End Fund,type_not_wanted:Closed-End Fund
+PCGH,XLON,ftse250,BBG000R1K264,Closed-End Fund,type_not_wanted:Closed-End Fund
+QQ,XLON,ftse250,,,no_figi
+RCP,XLON,ftse250,BBG000BG1YT4,Closed-End Fund,type_not_wanted:Closed-End Fund
+RTW,XLON,ftse250,BBG00QKHM524,Closed-End Fund,type_not_wanted:Closed-End Fund
+RICA,XLON,ftse250,BBG000Q416J7,Closed-End Fund,type_not_wanted:Closed-End Fund
+MNTN,XLON,ftse250,BBG00NPRWSF9,Closed-End Fund,type_not_wanted:Closed-End Fund
+ATR,XLON,ftse250,BBG000BYVGN7,Closed-End Fund,type_not_wanted:Closed-End Fund
+SDP,XLON,ftse250,BBG000BFYF39,Closed-End Fund,type_not_wanted:Closed-End Fund
+SOI,XLON,ftse250,BBG000HXFJ64,Closed-End Fund,type_not_wanted:Closed-End Fund
+SAIN,XLON,ftse250,BBG000BSGNY0,Closed-End Fund,type_not_wanted:Closed-End Fund
+SEIT,XLON,ftse250,BBG00MNLXLW1,Closed-End Fund,type_not_wanted:Closed-End Fund
+SEQI,XLON,ftse250,BBG00876ZCY9,Closed-End Fund,type_not_wanted:Closed-End Fund
+SYNC,XLON,ftse250,BBG003FZ2QJ9,Closed-End Fund,type_not_wanted:Closed-End Fund
+TW,XLON,ftse250,,,no_figi
+TMPL,XLON,ftse250,BBG000BG0NM6,Closed-End Fund,type_not_wanted:Closed-End Fund
+TEM,XLON,ftse250,BBG000BB8PS8,Closed-End Fund,type_not_wanted:Closed-End Fund
+TRIG,XLON,ftse250,BBG004TMT465,Closed-End Fund,type_not_wanted:Closed-End Fund
+TRY,XLON,ftse250,BBG000BG12K3,Closed-End Fund,type_not_wanted:Closed-End Fund
+TFIF,XLON,ftse250,BBG0046V4JM6,Closed-End Fund,type_not_wanted:Closed-End Fund
+UEM,XLON,ftse250,BBG00KFMQVG6,Closed-End Fund,type_not_wanted:Closed-End Fund
+VEIL,XLON,ftse250,BBG000PCYQC7,Closed-End Fund,type_not_wanted:Closed-End Fund
+VOF,XLON,ftse250,BBG000BSZ3N5,Closed-End Fund,type_not_wanted:Closed-End Fund
+WWH,XLON,ftse250,BBG000BLZCN0,Closed-End Fund,type_not_wanted:Closed-End Fund
+PHYS,ARCX,us_etf_top,BBG000Q83F79,Closed-End Fund,type_not_wanted:Closed-End Fund
+PSLV,ARCX,us_etf_top,BBG0015XH000,Closed-End Fund,type_not_wanted:Closed-End Fund
+EXW1,XETR,ucits_etf_top,,,no_figi
+EXS1,XETR,ucits_etf_top,,,no_figi
+EXSA,XETR,ucits_etf_top,,,no_figi
+EXV1,XETR,ucits_etf_top,,,no_figi
+DBXD,XETR,ucits_etf_top,,,no_figi
+ISPA,XETR,ucits_etf_top,,,no_figi
+EXXT,XETR,ucits_etf_top,,,no_figi
+18MF,XETR,ucits_etf_top,,,no_figi
+EXX1,XETR,ucits_etf_top,,,no_figi
+DBXJ,XETR,ucits_etf_top,,,no_figi
+EXH1,XETR,ucits_etf_top,,,no_figi
+SC0H,XETR,ucits_etf_top,,,no_figi
+EXV6,XETR,ucits_etf_top,,,no_figi
+EXVM,XETR,ucits_etf_top,,,no_figi
+EL4W,XETR,ucits_etf_top,,,no_figi
+EXS3,XETR,ucits_etf_top,,,no_figi
+LYY8,XETR,ucits_etf_top,,,no_figi
+EXH9,XETR,ucits_etf_top,,,no_figi
+SC0D,XETR,ucits_etf_top,,,no_figi
+EXV4,XETR,ucits_etf_top,,,no_figi
+ASWC,XETR,ucits_etf_top,,,no_figi
+EXI2,XETR,ucits_etf_top,,,no_figi
+EL4B,XETR,ucits_etf_top,,,no_figi
+EXXW,XETR,ucits_etf_top,,,no_figi
+EXV8,XETR,ucits_etf_top,,,no_figi
+EXSI,XETR,ucits_etf_top,,,no_figi
+EXSH,XETR,ucits_etf_top,,,no_figi
+LYYA,XETR,ucits_etf_top,,,no_figi
+L8I3,XETR,ucits_etf_top,,,no_figi
+EL4A,XETR,ucits_etf_top,,,no_figi
+DBX5,XETR,ucits_etf_top,,,no_figi
+DXSN,XETR,ucits_etf_top,,,no_figi
+EXH5,XETR,ucits_etf_top,,,no_figi
+D5BG,XETR,ucits_etf_top,,,no_figi
+DBXW,XETR,ucits_etf_top,,,no_figi
+EL42,XETR,ucits_etf_top,,,no_figi
+EXH3,XETR,ucits_etf_top,,,no_figi
+EXV2,XETR,ucits_etf_top,,,no_figi

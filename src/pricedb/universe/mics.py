@@ -1,0 +1,104 @@
+"""Exchange metadata keyed by ISO 10383 operating MIC.
+
+`price_unit` is the *default* for the venue, not a guarantee. LSE quotes most ordinary
+shares in pence (GBp) but many LSE-listed ETFs quote in GBP or USD, and Yahoo is
+inconsistent about it. Rule 7 requires normalising minor units before any FX conversion,
+so P2 reconciles this per instrument against the price source and raises a
+`unit_suspect` data_flag on disagreement.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Exchange:
+    mic: str
+    name: str
+    country: str
+    currency: str
+    timezone: str
+    calendar: str          # exchange_calendars code
+    price_unit: str = "major"
+
+
+EXCHANGES: dict[str, Exchange] = {
+    e.mic: e
+    for e in [
+        # --- United States ---
+        Exchange("XNYS", "New York Stock Exchange", "US", "USD", "America/New_York", "XNYS"),
+        Exchange("XNAS", "Nasdaq Stock Market", "US", "USD", "America/New_York", "XNAS"),
+        Exchange("XASE", "NYSE American", "US", "USD", "America/New_York", "XNYS"),
+        Exchange("ARCX", "NYSE Arca", "US", "USD", "America/New_York", "XNYS"),
+        # --- Germany ---
+        Exchange("XETR", "Xetra", "DE", "EUR", "Europe/Berlin", "XETR"),
+        # --- Euronext ---
+        Exchange("XPAR", "Euronext Paris", "FR", "EUR", "Europe/Paris", "XPAR"),
+        Exchange("XAMS", "Euronext Amsterdam", "NL", "EUR", "Europe/Amsterdam", "XAMS"),
+        Exchange("XBRU", "Euronext Brussels", "BE", "EUR", "Europe/Brussels", "XBRU"),
+        Exchange("XLIS", "Euronext Lisbon", "PT", "EUR", "Europe/Lisbon", "XLIS"),
+        Exchange("XDUB", "Euronext Dublin", "IE", "EUR", "Europe/Dublin", "XDUB"),
+        Exchange("XOSL", "Euronext Oslo Bors", "NO", "NOK", "Europe/Oslo", "XOSL"),
+        # --- United Kingdom: GBp, see module docstring ---
+        Exchange("XLON", "London Stock Exchange", "GB", "GBP", "Europe/London", "XLON", "minor"),
+        # --- Switzerland ---
+        Exchange("XSWX", "SIX Swiss Exchange", "CH", "CHF", "Europe/Zurich", "XSWX"),
+        Exchange("XVTX", "SIX Swiss Exchange (blue chips)", "CH", "CHF", "Europe/Zurich", "XSWX"),
+        # --- Italy ---
+        Exchange("MTAA", "Borsa Italiana (Euronext Milan)", "IT", "EUR", "Europe/Rome", "XMIL"),
+        # --- Iberia / Nordics / CEE / AT ---
+        Exchange("XMAD", "Bolsa de Madrid", "ES", "EUR", "Europe/Madrid", "XMAD"),
+        Exchange("XSTO", "Nasdaq Stockholm", "SE", "SEK", "Europe/Stockholm", "XSTO"),
+        Exchange("XCSE", "Nasdaq Copenhagen", "DK", "DKK", "Europe/Copenhagen", "XCSE"),
+        Exchange("XHEL", "Nasdaq Helsinki", "FI", "EUR", "Europe/Helsinki", "XHEL"),
+        Exchange("XWBO", "Wiener Boerse", "AT", "EUR", "Europe/Vienna", "XWBO"),
+        Exchange("XWAR", "Warsaw Stock Exchange", "PL", "PLN", "Europe/Warsaw", "XWAR"),
+        Exchange("XPRA", "Prague Stock Exchange", "CZ", "CZK", "Europe/Prague", "XPRA"),
+    ]
+}
+
+# Nasdaq screener's `exchange` query value -> operating MIC
+NASDAQ_SCREENER_MIC = {"NASDAQ": "XNAS", "NYSE": "XNYS", "AMEX": "XASE"}
+
+# Operating MIC -> Yahoo suffix. US symbols carry no suffix.
+YAHOO_SUFFIX = {
+    "XNYS": "", "XNAS": "", "XASE": "", "ARCX": "",
+    "XETR": ".DE", "XPAR": ".PA", "XAMS": ".AS", "XBRU": ".BR", "XLIS": ".LS",
+    "XDUB": ".IR", "XLON": ".L", "XSWX": ".SW", "XVTX": ".SW", "MTAA": ".MI",
+    "XMAD": ".MC", "XSTO": ".ST", "XCSE": ".CO", "XHEL": ".HE", "XOSL": ".OL",
+    "XWBO": ".VI", "XWAR": ".WA", "XPRA": ".PR",
+}
+
+# Reverse of YAHOO_SUFFIX, for reading a venue out of a ticker. Several Wikipedia index
+# tables give members by their primary listing rather than the index's home exchange
+# (the DAX page lists Airbus as AIR.PA, the CAC 40 page lists ArcelorMittal as MT.AS),
+# so the suffix is the authority on venue, not the index the name came from.
+SUFFIX_MIC = {
+    ".DE": "XETR", ".PA": "XPAR", ".AS": "XAMS", ".BR": "XBRU", ".LS": "XLIS",
+    ".IR": "XDUB", ".L": "XLON", ".SW": "XSWX", ".MI": "MTAA", ".MC": "XMAD",
+    ".ST": "XSTO", ".CO": "XCSE", ".HE": "XHEL", ".OL": "XOSL", ".VI": "XWBO",
+    ".WA": "XWAR", ".PR": "XPRA",
+}
+
+# OpenFIGI will not resolve US names from the operating MIC (XNAS returns no match).
+# `exchCode: "US"` resolves the composite reliably. See CLAUDE.md gotchas.
+US_MICS = {"XNYS", "XNAS", "XASE", "ARCX"}
+
+
+def yahoo_symbol(ticker: str, mic: str) -> str:
+    """Map a canonical ticker + MIC to a Yahoo symbol (a mapping column, never a key)."""
+    # Yahoo writes share-class dots as dashes everywhere: BRK.B -> BRK-B, BT.A -> BT-A.L
+    return f"{ticker.replace('.', '-')}{YAHOO_SUFFIX.get(mic, '')}"
+
+
+def split_venue_suffix(ticker: str, fallback_mic: str) -> tuple[str, str]:
+    """Split a possibly venue-suffixed ticker into (canonical ticker, operating MIC).
+
+    A suffix in SUFFIX_MIC marks the venue and wins over `fallback_mic`. Any other dot is
+    a share-class marker (LSE's BT.A) and is left intact.
+    """
+    for suffix, mic in SUFFIX_MIC.items():
+        if ticker.upper().endswith(suffix):
+            return ticker[: -len(suffix)], mic
+    return ticker, fallback_mic

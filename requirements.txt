@@ -1,0 +1,19 @@
+# Pinned per CLAUDE.md: yfinance >=1.8.0 with curl_cffi >=0.17 (Chrome impersonation
+# fixes the fingerprinting-driven 429s). Do not downgrade either.
+yfinance>=1.8.0,<2
+curl_cffi>=0.17,<1
+
+requests>=2.32,<3
+pandas>=2.3
+lxml>=5.3
+html5lib>=1.1
+beautifulsoup4>=4.12
+
+# Exchange trading calendars (rule: exchange-local trade dates)
+exchange_calendars>=4.5
+
+# Postgres / Supabase
+psycopg[binary]>=3.2
+
+# Cloudflare R2 (S3-compatible)
+boto3>=1.35
