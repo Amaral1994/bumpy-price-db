@@ -67,7 +67,23 @@ The `service_role` key must never reach the mobile app or any client.
    - Scope it to the `bumpy-prices` bucket only
    - TTL: whatever you are comfortable with; a rotation reminder is wise
 6. Copy the **Access Key ID**, **Secret Access Key** (shown once) and your
-   **Account ID** (visible in the R2 overview / dashboard URL).
+   **Account ID** (visible in the R2 overview, under **Account Details**).
+
+### Verify it before moving on
+
+Put the four values in your local `.env` (step 4 below creates it), then:
+
+```bash
+set -a && . ./.env && set +a
+python scripts/check_r2.py
+```
+
+It does a real round trip through the same `R2Store` the jobs use -- write, head, read
+back, list, delete -- against one small object under `_healthcheck/`, which it removes
+again. The read-back is byte-compared against a gzip member, so it also proves the
+compressed bytes survive the trip untouched, which is what the read path depends on
+(rule 10). `AccessDenied` on the write means the token is missing **Object Read & Write**
+or is scoped to a different bucket.
 
 ---
 
@@ -149,6 +165,7 @@ the read API needs a custom domain, and P5 must be replanned before any code is 
 - [ ] anon and service_role keys captured
 - [ ] R2 bucket `bumpy-prices` created, public access left **off**
 - [ ] R2 API token scoped to that bucket; account id, key id and secret captured
+- [ ] `python scripts/check_r2.py` passes
 - [ ] GitHub repo created **public**
 - [ ] All eight secrets added to GitHub Actions
 - [ ] Local `.env` filled in
