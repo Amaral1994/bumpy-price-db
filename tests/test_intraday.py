@@ -106,3 +106,11 @@ def test_prev_close_comes_from_daily_prices_not_from_the_quote():
 def test_staleness_threshold_is_longer_than_the_cron_interval():
     """`*/30` with routine skipped firings must not mark everything stale."""
     assert intraday.STALE_AFTER > timedelta(minutes=30)
+
+
+def test_summary_separates_no_data_from_failure():
+    """"failed 0" while covering 49 of 50 instruments is a misleading report."""
+    summary = intraday.IntradaySummary()
+    assert hasattr(summary, "no_data")
+    assert summary.no_data == 0
+    assert summary.failures == []

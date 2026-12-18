@@ -44,6 +44,7 @@ class IntradaySummary:
     considered: int = 0
     open_venues: int = 0
     undecided: int = 0
+    no_data: int = 0
     instruments: int = 0
     bars: int = 0
     quotes: int = 0
@@ -154,6 +155,11 @@ def run(
             for b in raw
         ]
         if not bars:
+            # The source returned nothing for this symbol. Not a failure -- yfinance
+            # drops symbols from a batch for transient reasons of its own, and the next
+            # firing heals it -- but counting it keeps the summary honest rather than
+            # reporting "failed 0" while quietly covering fewer instruments.
+            summary.no_data += 1
             continue
 
         try:
@@ -232,8 +238,8 @@ def main() -> int:
 
     print(
         f"instruments {summary.instruments} | bars {summary.bars} | "
-        f"quotes {summary.quotes} | pruned {summary.pruned} | "
-        f"failed {len(summary.failures)}"
+        f"quotes {summary.quotes} | no_data {summary.no_data} | "
+        f"pruned {summary.pruned} | failed {len(summary.failures)}"
     )
     for failure in summary.failures[:10]:
         print(f"  ! {failure}", file=sys.stderr)
