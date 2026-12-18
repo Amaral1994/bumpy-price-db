@@ -1,0 +1,249 @@
+# bumpy-price-db read API
+
+Public, read-only, no key. Stocks and ETFs on US and European exchanges, in their native
+trading currency plus precomputed USD, EUR and GBP variants.
+
+Base URL: `https://<project>.pages.dev` (a custom domain is planned; see "Stability").
+
+---
+
+## The three things to read before integrating
+
+**1. Converted history is shorter than native history.**
+Every currency variant carries its own `first_date`, and they differ. FX rates begin
+**1999-01-04**, so an instrument with native history from 1962 has about 37 years of
+native bars but only ~27 in EUR. `/v1/history` reports the `first_date` of the variant
+you asked for, not of the instrument. **Render the range the response gives you**, or
+charts silently truncate and look like data loss.
+
+**2. Prices are in the major currency unit, always.**
+The London Stock Exchange quotes ordinary shares in **GBp** (pence). Everything this API
+returns is already normalised to the major unit — GBP, not pence. `price_unit` on the
+instrument records what the *source* quoted so the normalisation is auditable; it is not
+something a client should apply again.
+
+**3. Some history is flagged, not clean.**
+Day-over-day moves above 50% are flagged and **kept**, not removed. Yahoo's pre-1999 LSE
+data in particular mixes price scales in runs. `/v1/instruments/{symbol}` exposes a
+`flags` count so a client can warn rather than pretend.
+
+---
+
+## Endpoints
+
+### `GET /v1/instruments`
+
+Search the universe.
+
+| Parameter | | |
+|---|---|---|
+| `search` | optional | substring of symbol or name, case-insensitive |
+| `exchange` | optional | operating MIC, e.g. `XLON`, `XNAS` |
+| `type` | optional | `stock` or `etf` |
+| `limit` | optional | 1–200, default 50 |
+| `cursor` | optional | opaque, from the previous response |
+
+```json
+{
+  "items": [
+    {
+      "symbol": "AAPL",
+      "slug": "bbg000b9xry4-xnas",
+      "name": "Apple Inc.",
+      "type": "stock",
+      "mic": "XNAS",
+      "currency": "USD",
+      "country": "US",
+      "first_date": "1980-12-12",
+      "last_date": "2026-12-18"
+    }
+  ],
+  "next_cursor": null
+}
+```
+
+`slug` is the stable identifier — immutable, derived from `(compositeFIGI, MIC)`. Prefer
+it over `symbol` for anything you persist. Symbols are reassigned by exchanges; slugs
+are not.
+
+### `GET /v1/quotes`
+
+Latest prices in batch.
+
+| Parameter | | |
+|---|---|---|
+| `symbols` | **required** | comma-separated, max 100 |
+| `currency` | optional | `native` (default), `USD`, `EUR`, `GBP` |
+
+```json
+{
+  "items": [
+    {
+      "symbol": "AAPL",
+      "price": "241.840000",
+      "currency": "USD",
+      "prev_close": "239.110000",
+      "change": "2.730000",
+      "change_pct": "1.141733",
+      "as_of": "2026-12-18T20:30:00Z",
+      "market_state": "closed",
+      "is_stale": false
+    }
+  ],
+  "missing": ["NOPE"]
+}
+```
+
+A symbol that is not in the universe appears in `missing` rather than failing the
+request. **Check `is_stale`**: true means the feed has not updated while the venue is
+open, and the price should be shown as last-known rather than current.
+
+### `GET /v1/history/{symbol}`
+
+Daily bars. This is the endpoint the charts use.
+
+| Parameter | | |
+|---|---|---|
+| `from`, `to` | optional | ISO dates; default is the full available range |
+| `currency` | optional | `native` (default), `USD`, `EUR`, `GBP` |
+| `adjusted` | optional | `false` (default) raw close, `true` split/dividend adjusted |
+
+Served as **gzipped NDJSON**, one bar per line, streamed from R2 without decompression.
+Clients should send `Accept-Encoding: gzip` and let the HTTP layer handle it.
+
+```
+{"d":"2026-12-17","o":"247.1","h":"249.0","l":"246.2","c":"248.3","a":"248.3","v":41203100}
+{"d":"2026-12-18","o":"248.5","h":"252.0","l":"248.1","c":"251.7","a":"251.7","v":38112400}
+```
+
+Field names are one character because this is the largest payload the API serves:
+`d` date, `o` open, `h` high, `l` low, `c` close, `a` adjusted close, `v` volume.
+Prices are decimal **strings**, never floats — parsing them as IEEE doubles loses cents.
+`o`, `h`, `l`, `a` and `v` may be `null`; `d` and `c` never are.
+
+Response headers carry the range metadata:
+
+```
+x-first-date: 1999-01-04     the first date available for THIS currency variant
+x-last-date:  2026-12-18
+x-currency:   EUR
+x-source:     yahoo
+```
+
+> `x-first-date` is the one to respect. See point 1 above.
+
+### `GET /v1/intraday/{symbol}`
+
+30-minute bars, the last 5 days, in native currency.
+
+```json
+{
+  "symbol": "AAPL",
+  "currency": "USD",
+  "bars": [
+    {"ts": "2026-12-18T14:30:00Z", "o": "248.5", "h": "249.9", "l": "248.2",
+     "c": "249.4", "v": 4120310}
+  ]
+}
+```
+
+Timestamps are **UTC**, not exchange-local. Convert for display using the instrument's
+`timezone`.
+
+### `GET /v1/fx`
+
+| Parameter | | |
+|---|---|---|
+| `base` | **required** | ISO 4217, e.g. `USD` |
+| `quote` | **required** | ISO 4217, e.g. `EUR` |
+| `date` | optional | a single date; omit for `from`/`to` |
+| `from`, `to` | optional | a series |
+
+```json
+{"base": "USD", "quote": "EUR", "date": "2026-12-18", "rate": "0.9523809524"}
+```
+
+Rates come from the ECB via Frankfurter and exist only for **trading days**. A request
+for a weekend or holiday returns the most recent prior rate, with `"as_of"` naming the
+date actually used.
+
+### `GET /v1/health`
+
+Freshness per market and the last run of each job. No parameters.
+
+```json
+{
+  "status": "ok",
+  "generated_at": "2026-12-18T23:30:00Z",
+  "jobs": [
+    {"job": "eod", "status": "ok", "finished_at": "2026-12-18T23:12:04Z",
+     "items_ok": 50, "items_failed": 0}
+  ],
+  "freshness": [
+    {"mic": "XNAS", "last_trade_date": "2026-12-18", "instruments": 31}
+  ]
+}
+```
+
+`status` is `ok`, `degraded` (a job failed or data is behind) or `down`.
+
+---
+
+## Caching
+
+| Endpoint | Edge TTL |
+|---|---|
+| `/v1/history` | 1 hour (6 hours outside market hours) |
+| `/v1/instruments` | 1 hour |
+| `/v1/fx` | 1 hour |
+| `/v1/quotes` | 30 seconds |
+| `/v1/intraday` | 60 seconds |
+| `/v1/health` | 30 seconds |
+
+`ETag` and `Last-Modified` are set on every response; send `If-None-Match` and expect
+`304`. History objects change once a day at most, so a conditional request is almost
+always free.
+
+## Errors
+
+```json
+{"error": "unknown_symbol", "message": "No instrument matches 'NOPE'.", "status": 404}
+```
+
+| Status | When |
+|---|---|
+| 400 | a parameter is malformed — the message names which |
+| 404 | the symbol or currency variant does not exist |
+| 429 | the daily request ceiling is exhausted (see below) |
+| 503 | upstream storage is unreachable; retry with backoff |
+
+## Limits, honestly stated
+
+This runs entirely on free tiers. The binding constraint is **100,000 requests per day
+across the whole API**, resetting at 00:00 UTC. Past that, every request fails for the
+rest of the day — there is no degraded mode. At roughly 20 calls per user per day that
+is about 5,000 daily active users.
+
+Batch aggressively: one `/v1/quotes` call with 100 symbols costs the same as one with
+one. Cache client-side and honour `ETag`.
+
+## Stability
+
+`/v1` is the contract. Fields will be added; existing fields will not change type or
+meaning without a new version.
+
+`slug` is permanent. `symbol` is not — treat it as a display label and a lookup key, not
+as an identifier to store.
+
+The base URL will move to a custom domain. Make it configurable.
+
+## Data sources and licensing
+
+Prices come from Yahoo Finance and Stooq, whose terms do not permit redistribution.
+Serving them through this public API is an accepted risk for a hobby project; it is not
+suitable to build a commercial product on. Every source sits behind an adapter interface
+precisely so a licensed provider can replace them without a schema or API change.
+
+FX rates come from [Frankfurter](https://frankfurter.dev) (ECB data), which **does**
+permit commercial use. Instrument identity comes from OpenFIGI, an open standard that is
+free to redistribute.
