@@ -76,6 +76,20 @@ def main() -> int:
                 print(f"PASS  schema applied: {tables} table(s) in public")
                 for filename, when in cur.fetchall():
                     print(f"      {filename}  {when:%Y-%m-%d %H:%M}")
+
+                # Rule: RLS on every public table. Supabase hands the anon key access to
+                # `public`, so a table with RLS off is readable by every app install.
+                cur.execute(
+                    "select relname from pg_class c "
+                    "join pg_namespace n on n.oid = c.relnamespace "
+                    "where n.nspname = 'public' and c.relkind = 'r' "
+                    "and not c.relrowsecurity order by 1"
+                )
+                unprotected = [r[0] for r in cur.fetchall()]
+                if unprotected:
+                    print(f"FAIL  RLS is OFF on: {', '.join(unprotected)}", file=sys.stderr)
+                    return 1
+                print(f"PASS  RLS enabled on all {tables} table(s)")
             else:
                 print(f"PASS  database is empty: {tables} table(s) in public, schema not applied")
                 print("\nNext: python scripts/apply_migrations.py --dry-run")

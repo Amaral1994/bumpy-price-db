@@ -21,12 +21,17 @@ from pricedb.dburl import describe  # noqa: E402
 
 MIGRATIONS = Path(__file__).resolve().parent.parent / "db" / "migrations"
 
+# This table is created here rather than in a migration, so it misses the migration's
+# RLS block. Supabase grants the anon key access to `public` by default, and a table with
+# RLS off and no policy is world-readable -- enable it with no policy at all, which denies
+# everyone except the service role that writes here.
 TRACKING = """
 create table if not exists schema_migrations (
     filename    text primary key,
     sha256      text        not null,
     applied_at  timestamptz not null default now()
 );
+alter table schema_migrations enable row level security;
 """
 
 
