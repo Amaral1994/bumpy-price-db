@@ -205,6 +205,11 @@ Workflows, all `workflow_dispatch`: `verify.yml` (credentials), `migrate.yml` (s
 dry-run by default), `backfill.yml` (resumable, 50 at a time), `load-db.yml` (hot slice
 from R2 into Postgres), plus scheduled `eod.yml` and `keepalive.yml`.
 
+**EOD covers only instruments that already have native history in R2**, derived from one
+LIST of the bucket rather than a configured limit, so it widens itself as the backfill
+progresses and a schedule firing ahead of the backfill does nothing. Verified 18 Dec:
+50 instruments processed, 1,598 skipped. `--all` overrides.
+
 ### Open items
 
 - [ ] **Run the `*.pages.dev` cache smoke test.** Built and ready at
