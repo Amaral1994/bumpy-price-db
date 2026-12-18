@@ -59,6 +59,24 @@ def test_at_and_colon_in_a_password_parse_deterministically(char):
     assert report.host == HOST
 
 
+@pytest.mark.parametrize(
+    "placeholder", ["[YOUR-PASSWORD]", "[password]", "[db-password]", "[YOUR_PASSWORD]"]
+)
+def test_any_fully_bracketed_password_reads_as_a_placeholder(placeholder):
+    """The literal list cannot track every wording Supabase ships, so the shape decides."""
+    report = describe(f"postgresql://postgres.ref:{placeholder}@{HOST}:5432/postgres")
+    assert not report.ok
+    assert "placeholder" in report.problems[0]
+
+
+def test_a_real_password_containing_brackets_is_not_called_a_placeholder():
+    """Brackets inside a genuine password need encoding, not replacing."""
+    report = describe(f"postgresql://postgres.ref:pa[ss]word@{HOST}:5432/postgres")
+    assert not report.ok
+    assert "percent-encode" in " ".join(report.problems)
+    assert "placeholder" not in " ".join(report.problems)
+
+
 def test_bracketed_password_does_not_raise():
     """The exact shape that crashed the first CI run."""
     report = describe(f"postgresql://postgres.ref:pa[ss]word@{HOST}:5432/postgres")

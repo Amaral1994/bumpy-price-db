@@ -100,6 +100,19 @@ def describe(url: str) -> UrlReport:
                 ]
             )
 
+    # A password region wrapped entirely in brackets is a placeholder whatever its
+    # wording, and the list above cannot keep up with every variant Supabase ships. A
+    # real password that merely contains brackets will not match, and falls through to
+    # the percent-encoding advice instead.
+    region = _password_region(url)
+    if len(region) > 1 and region.startswith("[") and region.endswith("]"):
+        return UrlReport(
+            problems=[
+                f"The password is still the placeholder {region!r}. Replace it, square "
+                "brackets included, with your real database password."
+            ]
+        )
+
     if not url.startswith(("postgresql://", "postgres://")):
         scheme = url.split("://", 1)[0] if "://" in url else "(none)"
         return UrlReport(problems=[f"Scheme is {scheme!r}; expected postgresql://."])
