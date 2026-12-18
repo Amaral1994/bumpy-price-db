@@ -1,5 +1,10 @@
 name: Daily EOD
 
+# Covers only instruments that already have history in R2, which it derives from the
+# bucket itself rather than from a configured number -- so the job widens automatically as
+# the backfill progresses, and a schedule firing ahead of the backfill does nothing rather
+# than writing empty series. Pass include_unbackfilled to override.
+#
 # Runs after the US close. Market close is 21:00 UTC in winter and 20:00 in summer, so
 # 23:00 UTC clears both with margin. GitHub cron is best-effort and routinely fires late
 # or skips entirely, which is why the job re-reads a multi-day window and is idempotent
@@ -17,6 +22,10 @@ on:
         description: "Instrument cap (blank = whole universe)"
         type: string
         default: ""
+      include_unbackfilled:
+        description: "Also touch instruments with no history in R2 yet"
+        type: boolean
+        default: false
 
 # Never let two EOD runs overlap: both would read-modify-write the same recent objects.
 concurrency:
@@ -54,4 +63,5 @@ jobs:
           python -m pricedb.eod \
             --store r2 \
             ${{ inputs.dry_run && '--dry-run' || '' }} \
+            ${{ inputs.include_unbackfilled && '--all' || '' }} \
             ${{ inputs.limit && format('--limit {0}', inputs.limit) || '' }}

@@ -174,12 +174,39 @@ def update_one(
     return res
 
 
+def backfilled_slugs(store: ObjectStore) -> set[str]:
+    """Slugs that already have native history in the store.
+
+    One LIST, not a HEAD per instrument. The EOD job updates an existing series; an
+    instrument the backfill has not reached yet has nothing to append to, so including it
+    costs a provider fetch and a write for no gain. Deriving the set from the store means
+    the job widens itself as the backfill progresses, with no number to keep in step.
+    """
+    marker = "/" + key_series("", NATIVE, "full").rsplit("/", 1)[-1]
+    return {
+        obj.key[len("history/"):-len(marker)]
+        for obj in store.list("history/")
+        if obj.key.endswith(marker)
+    }
+
+
 def run(
     *, limit: int | None, store_root: str, lookback: int, boundary: int | None = None,
-    dry_run: bool = False,
+    dry_run: bool = False, only_backfilled: bool = True,
 ) -> list[EodResult]:
     rows = load_universe(limit=limit)
     store = make_store(store_root)
+
+    if only_backfilled:
+        known = backfilled_slugs(store)
+        skipped = len(rows) - len(known & {r["slug"] for r in rows})
+        rows = [r for r in rows if r["slug"] in known]
+        if skipped:
+            print(f"eod: skipping {skipped} instrument(s) with no history yet "
+                  "(pass --all to include them)")
+        if not rows:
+            print("eod: nothing backfilled yet, nothing to update")
+            return []
     boundary = boundary or date.today().year
     end = date.today()
     start = end - timedelta(days=lookback)
@@ -241,10 +268,12 @@ def main() -> None:
                     help='filesystem path, or "r2" to use the bucket from the environment')
     ap.add_argument("--lookback", type=int, default=LOOKBACK_DAYS)
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--all", dest="only_backfilled", action="store_false",
+                    help="include instruments with no history in the store yet")
     args = ap.parse_args()
 
     results = run(limit=args.limit, store_root=args.store, lookback=args.lookback,
-                  dry_run=args.dry_run)
+                  dry_run=args.dry_run, only_backfilled=args.only_backfilled)
     ok = [r for r in results if r.status == "ok"]
     print(f"\n{'=' * 60}")
     print(f"ok {len(ok)}  no_data {sum(1 for r in results if r.status == 'no_data')}  "

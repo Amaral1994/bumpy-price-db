@@ -95,3 +95,37 @@ def test_read_modify_write_does_not_corrupt_decimals(tmp_path):
     rows = read_series(store, "p", NATIVE)
     assert str(rows[0][4]) == "104.572502"
     assert str(rows[0][1]) == "105.139999"
+
+
+def test_backfilled_slugs_reads_one_listing_not_a_head_per_instrument(tmp_path):
+    """The EOD job appends to existing series, so it should cover exactly those."""
+    from pricedb.eod import backfilled_slugs
+    from pricedb.history import key_series
+    from pricedb.storage import LocalStore
+
+    store = LocalStore(str(tmp_path))
+    for slug in ("bbg1-xnas", "bbg2-xlon"):
+        store.put(key_series(slug, "native", "full"), b"x",
+                  content_type="application/x-ndjson", content_encoding="gzip")
+    # A recent member without a full one is not a backfilled instrument.
+    store.put(key_series("bbg3-xetr", "native", "recent"), b"x",
+              content_type="application/x-ndjson", content_encoding="gzip")
+    # Converted variants must not be mistaken for separate instruments.
+    store.put(key_series("bbg1-xnas", "USD", "full"), b"x",
+              content_type="application/x-ndjson", content_encoding="gzip")
+
+    assert backfilled_slugs(store) == {"bbg1-xnas", "bbg2-xlon"}
+
+
+def test_backfilled_slugs_is_empty_on_an_empty_store(tmp_path):
+    from pricedb.eod import backfilled_slugs
+    from pricedb.storage import LocalStore
+
+    assert backfilled_slugs(LocalStore(str(tmp_path))) == set()
+
+
+def test_eod_does_nothing_when_nothing_is_backfilled(tmp_path):
+    """Guards the case this was written for: a schedule firing before any backfill."""
+    from pricedb.eod import run
+
+    assert run(limit=5, store_root=str(tmp_path), lookback=5, dry_run=True) == []
