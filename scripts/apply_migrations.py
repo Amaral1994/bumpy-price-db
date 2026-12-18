@@ -15,6 +15,10 @@ import os
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+
+from pricedb.dburl import describe  # noqa: E402
+
 MIGRATIONS = Path(__file__).resolve().parent.parent / "db" / "migrations"
 
 TRACKING = """
@@ -39,6 +43,16 @@ def main() -> int:
     url = os.environ.get("DATABASE_URL")
     if not url:
         print("DATABASE_URL is not set (see .env.example)", file=sys.stderr)
+        return 2
+
+    # Check the URL before psycopg does: an unencoded password makes the stdlib parser
+    # raise, which reads as a crash rather than as the configuration error it is.
+    report = describe(url)
+    if not report.ok:
+        print("DATABASE_URL is not usable:\n", file=sys.stderr)
+        for problem in report.problems:
+            print(f"  - {problem}\n", file=sys.stderr)
+        print("Run scripts/check_db.py for the same check on its own.", file=sys.stderr)
         return 2
 
     import psycopg

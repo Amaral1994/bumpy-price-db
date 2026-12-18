@@ -4,20 +4,24 @@
     set -a && . ./.env && set +a
     python scripts/check_db.py
 
-Checks the URL's shape first -- the two mistakes that are easy to make here (the direct
-host, which is IPv6-only on the free plan, and the transaction pooler, which breaks
-psycopg's prepared statements) both look fine until CI fails -- then actually connects and
-reports what is in the database.
+The URL's shape is inspected first, as raw text, because the likely mistakes -- the
+placeholder password left in place, the IPv6-only direct host, the transaction pooler on
+6543 -- either look correct or break the parser itself. Only a URL that passes gets a
+connection attempt.
 
-Read-only. Prints the host, port and username but never the password, and scrubs it from
-any error text, because this also runs in a public repository's CI log.
+Read-only. Never prints the password, and scrubs it from error text, because this also
+runs in a public repository's CI log.
 """
 
 from __future__ import annotations
 
 import os
 import sys
-from urllib.parse import unquote, urlsplit
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+
+from pricedb.dburl import describe, scrubber  # noqa: E402
 
 
 def main() -> int:
@@ -28,55 +32,19 @@ def main() -> int:
         print("In CI: it comes from GitHub Secrets (docs/SETUP.md step 3).", file=sys.stderr)
         return 2
 
-    parts = urlsplit(url)
-    password = unquote(parts.password or "")
+    report = describe(url)
 
-    def scrub(text: str) -> str:
-        return text.replace(password, "***") if password else text
+    if report.host:
+        print(f"host {report.host}")
+        print(f"port {report.port}")
+        print(f"user {report.user}")
+        print(f"db   {report.dbname or '(none)'}")
+        print(f"password {'present' if report.has_password else 'MISSING'}\n")
 
-    host = parts.hostname or "(none)"
-    port = parts.port
-    user = parts.username or "(none)"
-    print(f"host {host}\nport {port}\nuser {user}\ndb   {parts.path.lstrip('/') or '(none)'}")
-    print(f"password {'present' if password else 'MISSING'}\n")
-
-    problems: list[str] = []
-
-    if "[YOUR-PASSWORD]" in url or "YOUR-PASSWORD" in url:
-        problems.append(
-            "The password placeholder is still in the URL. Substitute your real "
-            "database password for [YOUR-PASSWORD], brackets included."
-        )
-    elif not password:
-        problems.append("No password in the URL.")
-
-    if host.startswith("db.") and host.endswith(".supabase.co"):
-        problems.append(
-            f"{host} is the DIRECT connection, which is IPv6-only on the free plan. "
-            "GitHub Actions runners are IPv4-only, so CI will fail. Use the Session "
-            "pooler URI instead (Connect -> Direct -> Session pooler)."
-        )
-    elif "pooler.supabase.com" not in host:
-        problems.append(f"{host} is not a Supabase pooler host; expected *.pooler.supabase.com.")
-
-    if port == 6543:
-        problems.append(
-            "Port 6543 is the TRANSACTION pooler, which does not support prepared "
-            "statements -- psycopg uses them by default. Use the session pooler on 5432."
-        )
-    elif port != 5432:
-        problems.append(f"Port {port} is unexpected; the session pooler listens on 5432.")
-
-    if "." not in user:
-        problems.append(
-            f"Username {user!r} has no project ref. The pooler needs "
-            "postgres.<project-ref>, not plain postgres."
-        )
-
-    if problems:
-        print("FAIL  the URL is wrong before we even connect:", file=sys.stderr)
-        for line in problems:
-            print(f"  - {line}", file=sys.stderr)
+    if not report.ok:
+        print("FAIL  the URL is wrong before we even connect:\n", file=sys.stderr)
+        for problem in report.problems:
+            print(f"  - {problem}\n", file=sys.stderr)
         return 1
 
     print("PASS  URL shape: session pooler, port 5432, project ref in the username")
@@ -87,6 +55,7 @@ def main() -> int:
         print("FAIL  psycopg is not installed: pip install -r requirements.txt", file=sys.stderr)
         return 1
 
+    scrub = scrubber(url)
     try:
         with psycopg.connect(url, connect_timeout=15) as conn, conn.cursor() as cur:
             cur.execute("select version(), current_user, current_database()")
@@ -95,8 +64,7 @@ def main() -> int:
             print(f"      {version.split(' on ')[0]}")
 
             cur.execute(
-                "select count(*) from information_schema.tables "
-                "where table_schema = 'public'"
+                "select count(*) from information_schema.tables where table_schema = 'public'"
             )
             (tables,) = cur.fetchone()
 
@@ -105,19 +73,19 @@ def main() -> int:
 
             if tracked:
                 cur.execute("select filename, applied_at from schema_migrations order by 1")
-                applied = cur.fetchall()
                 print(f"PASS  schema applied: {tables} table(s) in public")
-                for filename, when in applied:
+                for filename, when in cur.fetchall():
                     print(f"      {filename}  {when:%Y-%m-%d %H:%M}")
             else:
-                print(f"      {tables} table(s) in public; schema not applied yet")
+                print(f"PASS  database is empty: {tables} table(s) in public, schema not applied")
                 print("\nNext: python scripts/apply_migrations.py --dry-run")
     except Exception as exc:  # noqa: BLE001
         print(f"\nFAIL  could not connect: {scrub(str(exc))}", file=sys.stderr)
         print(
-            "\nA password-authentication failure means the password is wrong or was "
-            "pasted with the brackets. A timeout from a correct-looking pooler host "
-            "usually means the project is still provisioning or has been paused.",
+            "\nA password-authentication failure means the password is wrong, or was "
+            "pasted with the square brackets still around it. A timeout from a "
+            "correct-looking pooler host usually means the project is still "
+            "provisioning, or has been paused for inactivity.",
             file=sys.stderr,
         )
         return 1
