@@ -59,11 +59,11 @@ Update "Using" as the system grows.
 
 | Resource | Free limit | Using | Notes |
 |---|---|---|---|
-| Supabase DB size | 500 MB / project | 0 (no project yet) | est. **~200 MB**; hot slice is 2y so history depth does not affect it |
+| Supabase DB size | 500 MB / project | **15 MB** (50 of 1,648) | measured 18 Dec; ~200 MB projected at full universe. Hot slice is 2y, so history depth does not affect it |
 | Supabase active projects | 2 | — | app may claim the 2nd → no staging |
 | Supabase DB egress | 5 GB/mo | — | **the real ceiling**: ≈870k origin quote reads/mo |
 | Supabase backups | none on free | — | R2 is the backup; dump metadata nightly |
-| R2 storage | 10 GB-month | 32 MB (50 of 1,648) | **measured: 0.94 GB** at full universe (9.4%). P0's 430 MB was low — Yahoo history is deeper than assumed |
+| R2 storage | 10 GB-month | 28.6 MB in the live bucket (50 of 1,648) | **measured: 0.94 GB** at full universe (9.4%). P0's 430 MB was low — Yahoo history is deeper than assumed |
 | R2 Class A (writes) | 1M/mo | ~1,050 | ~11,500 objects at full universe; EOD writes 3 `recent` + 1 manifest per instrument = **6,592/day ≈ 145k/mo (15%)** |
 | R2 Class B (reads) | 10M/mo | — | egress itself is free |
 | Pages/Workers requests | 100k/day (resets 00:00 UTC) | — | ≈5,000 DAU at 20 calls/user; **over = API errors all day** |
@@ -178,10 +178,32 @@ Each phase must end with a working, testable result.
 | P0 research & architecture | ✅ done | 2026-12-04 | Limits verified. 3 structural fixes vs brief: Pages Function over `workers.dev` (Cache API no-op), R2 never public (`r2.dev` uncached/dev-only), NDJSON over Parquet (10 ms CPU). Universe recomputed to ~1,900 (brief said 2,000–2,500); history ~8M rows (brief said 10M+). |
 | P1 repo, schema, seed | ✅ done | 2026-12-05 | Schema: 10 tables, RLS on all, rule 6 enforced by CHECKs. Seed: **1,648 listings** (1,086 stock / 562 ETF) from S&P 500 + Nasdaq-100 proxy + 14 European indices + 300 US ETFs + 262 UCITS ETFs. 34 tests pass. Rule 4 amended to FIGI — see below. Shortfall vs the ~1,900 target is documented in `seed/README.md`. |
 | P2 adapters + backfill | ✅ done | 2026-12-10 | `PriceSource` protocol + Yahoo and Frankfurter adapters; unit normalisation, rule-6 validation, FX conversion, R2 layout (gzip-member concatenation verified), resumable backfill. **50/50 instruments backfilled**, 449,056 rows, 28.6 MB via the local store. 104 tests. Postgres writer built but never executed — no database exists. |
-| P3 daily EOD + FX | 🟡 partial | 2026-12-10 | **Done:** `get_daily_window`/`get_daily_bars` (batched, individual retry), the EOD job's R2 side (incremental `recent` rewrite + year rollover; 96.5% write saving measured), store factory, `eod.yml` + `keepalive.yml`. 110 tests. **Pending, needs a database:** Postgres upserts, `latest_quote`, FX persistence, `data_flags` loading. |
+| P3 daily EOD + FX | ✅ done | 2026-12-18 | EOD R2 side (incremental `recent` rewrite + year rollover; 96.5% write saving measured). Postgres write layer completed and **executed against the live Supabase project**: instruments upsert, `latest_quote`, `fx_daily`/`fx_latest`, `data_flags` reload, `job_runs`. `loaddb.py` fills the hot slice from R2 rather than from any provider. 158 tests. |
 | P4 intraday | not started | — | |
 | P5 read API | not started | — | |
 | P6 monitoring & docs | not started | — | |
+
+### Live infrastructure (18 Dec 2026)
+
+Repo `Amaral1994/bumpy-price-db` (public). Supabase project `ftpzntctmmjicpqegeri`,
+region `eu-central-1`, reached through the **session pooler** on 5432. R2 bucket
+`bumpy-prices`, private. All eight secrets verified from a runner by
+`.github/workflows/verify.yml` — run it after any credential change.
+
+Measured with 50 of 1,648 instruments loaded:
+
+| | Measured | Implies at full universe | Free limit |
+|---|---|---|---|
+| R2 history | 28.6 MB (449,355 rows) | ~0.94 GB | 10 GB |
+| Postgres | **15 MB**, 25,181 `daily_prices` rows | ~200 MB (catalog baseline included) | 500 MB |
+
+The Postgres figure is consistent with P0's ~200 MB estimate, so the 2-year hot slice
+fits with room to spare. Re-measure after widening the universe rather than trusting the
+extrapolation.
+
+Workflows, all `workflow_dispatch`: `verify.yml` (credentials), `migrate.yml` (schema,
+dry-run by default), `backfill.yml` (resumable, 50 at a time), `load-db.yml` (hot slice
+from R2 into Postgres), plus scheduled `eod.yml` and `keepalive.yml`.
 
 ### Open items
 
@@ -191,15 +213,20 @@ Each phase must end with a working, testable result.
 - [ ] **Will the mobile app also use Supabase?** If yes, both free project slots are consumed and
       there is no staging project — dev becomes local Postgres in Docker. The schema already
       creates the `anon` role when absent, so it applies to a bare Postgres unchanged.
-- [ ] **Apply `0001_init.sql` to a real database.** Parser-validated with libpg_query, but never
-      executed — no Supabase project or local Postgres exists yet.
+- [x] **Apply `0001_init.sql` to a real database.** Done 18 Dec 2026 via `migrate.yml`.
+      11 tables (the 10 plus `schema_migrations`), **RLS verified on every one** —
+      `apply_migrations.py` creates its own tracking table, which had missed the
+      migration's RLS block and was therefore readable by the anon key.
 - [x] **Reconcile `currency` and `price_unit` against the price source.** Done in P2: the backfill
       takes the unit from the source's own currency string and raises `unit_suspect` on
       disagreement. No corrections fired across the 50-instrument run, so the seeded XLON rows
       are correct — but see the LSE ETF gotcha before widening the universe.
 - [ ] **Decide whether to truncate pre-1999 LSE history.** Yahoo's 1990s LSE data mixes scales
       (see gotchas). Currently flagged and kept, per rule 6.
-- [ ] **Load the backfill's `data_flags` into Postgres.** The backfill already writes them as
-      `jobs/backfill/*.flags.ndjson`, shaped for the table, but nothing consumes them yet.
+- [x] **Load the backfill's `data_flags` into Postgres.** Done 18 Dec 2026; 21 flags loaded.
+      Correction: there is no `*.flags.ndjson` file — the rows live under `items[].flag_rows`
+      inside each `jobs/backfill/{stamp}.json` summary, which is what `loaddb.py` reads.
+      A reload clears an instrument's *unresolved* flags first, since `data_flags` has no
+      natural key; anything marked resolved survives.
 - [ ] **Improve Nordic/Belgian resolution.** OMX Stockholm 30 yields 8 of 30 (Swedish share-class
       ticker format) and BEL 20 yields 11 of 21 (stale Wikipedia table).
