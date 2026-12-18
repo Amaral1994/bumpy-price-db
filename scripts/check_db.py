@@ -90,6 +90,19 @@ def main() -> int:
                     print(f"FAIL  RLS is OFF on: {', '.join(unprotected)}", file=sys.stderr)
                     return 1
                 print(f"PASS  RLS enabled on all {tables} table(s)")
+
+                # Supabase free is 500 MB; CLAUDE.md estimates ~200 MB at full universe.
+                # Printing it each run is how that estimate gets checked against reality.
+                cur.execute("select pg_size_pretty(pg_database_size(current_database()))")
+                print(f"\n      database size {cur.fetchone()[0]}")
+
+                cur.execute(
+                    "select relname, n_live_tup from pg_stat_user_tables "
+                    "where schemaname = 'public' and n_live_tup > 0 "
+                    "order by n_live_tup desc"
+                )
+                for name, count in cur.fetchall():
+                    print(f"      {name:20} {count:>10,}")
             else:
                 print(f"PASS  database is empty: {tables} table(s) in public, schema not applied")
                 print("\nNext: python scripts/apply_migrations.py --dry-run")
