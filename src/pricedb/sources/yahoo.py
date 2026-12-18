@@ -13,12 +13,16 @@ from __future__ import annotations
 import random
 import time
 import warnings
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation, localcontext
 
 from ..models import CorporateAction, DailyBar, IntradayBar, Quote, SourceCurrency
 from ..normalise import parse_source_currency
 from .base import PriceSource, SourceError, TemporarySourceError
+
+# 30 minutes matches the job's cadence: a finer interval would store rows nothing reads,
+# and a coarser one would miss the <=60 min freshness goal when a cron firing is skipped.
+INTRADAY_INTERVAL = "30m"
 
 _THROTTLE_HINTS = ("429", "too many requests", "rate limit", "timed out", "temporarily")
 
@@ -59,6 +63,13 @@ def _dec(value: object, *, quantize: bool = True) -> Decimal | None:
         return None
     text = format(quantized, "f").rstrip("0").rstrip(".")
     return Decimal(text or "0")
+
+
+def _utc(ts) -> datetime:
+    """Yahoo returns exchange-local tz-aware stamps; the table stores one UTC timeline."""
+    if ts.tzinfo is None:
+        return ts.replace(tzinfo=UTC)
+    return ts.astimezone(UTC)
 
 
 class YahooSource(PriceSource):
@@ -253,10 +264,85 @@ class YahooSource(PriceSource):
             if bars and bars[-1].trade_date == on
         }
 
-    # ------------------------------------------------- P4, deliberately absent
+    # ------------------------------------------------------------------ P4 surface
 
-    def get_intraday_bars(self, symbols: list[str]) -> dict[str, list[IntradayBar]]:
-        raise NotImplementedError("intraday lands in P4")
+    def get_intraday_bars(
+        self, symbols: list[str], *, interval: str = INTRADAY_INTERVAL,
+        lookback_days: int = 1, chunk: int = 100,
+    ) -> dict[str, list[IntradayBar]]:
+        """Intraday bars per symbol, batched, newest run wins on overlap.
+
+        Yahoo serves roughly 60 days of 30-minute data; we only ever ask for the last
+        day or two. A wider lookback than one day exists for the same reason the EOD job
+        reads a window: `*/30` cron firings are skipped routinely, and re-reading
+        yesterday makes a gap heal itself rather than persist.
+
+        Timestamps come back tz-aware in the exchange's own zone. They are converted to
+        UTC here so that `intraday_bars.ts` is comparable across venues -- the table has
+        one primary key across every exchange, and mixing local times would make the
+        5-day prune and any cross-venue query silently wrong.
+        """
+        import pandas as pd
+        import yfinance as yf
+
+        out: dict[str, list[IntradayBar]] = {s: [] for s in symbols}
+        for i in range(0, len(symbols), chunk):
+            batch = symbols[i : i + chunk]
+            frame = self._retry(
+                f"download({len(batch)} symbols, {interval})",
+                lambda b=batch: yf.download(
+                    b, period=f"{lookback_days}d", interval=interval,
+                    auto_adjust=False, actions=False, progress=False, threads=True,
+                    group_by="column",
+                ),
+            )
+            if frame is None or frame.empty:
+                continue
+
+            multi = isinstance(frame.columns, pd.MultiIndex)
+            for symbol in batch:
+                try:
+                    cols = {
+                        field: (frame[(field, symbol)] if multi else frame[field])
+                        for field in ("Open", "High", "Low", "Close", "Volume")
+                    }
+                except KeyError:
+                    continue      # absent from this response; rule 12
+                for ts in frame.index:
+                    close = _dec(cols["Close"].get(ts))
+                    if close is None:
+                        continue
+                    volume = _dec(cols["Volume"].get(ts), quantize=False)
+                    out[symbol].append(
+                        IntradayBar(
+                            ts=_utc(ts),
+                            open=_dec(cols["Open"].get(ts)),
+                            high=_dec(cols["High"].get(ts)),
+                            low=_dec(cols["Low"].get(ts)),
+                            close=close,
+                            volume=int(volume) if volume is not None else None,
+                            source=self.code,
+                        )
+                    )
+
+        for bars in out.values():
+            bars.sort(key=lambda b: b.ts)
+        return out
 
     def get_quotes(self, symbols: list[str]) -> dict[str, Quote]:
-        raise NotImplementedError("quotes land in P4")
+        """Latest price per symbol, derived from the intraday bars already fetched.
+
+        Deliberately not `Ticker.info`: that is one slow request per symbol and the
+        fastest route to a 429 across a universe this size. The last intraday bar is the
+        same number for our purposes, and costs nothing extra.
+
+        `market_state` is left 'unknown' here -- the source does not report it reliably,
+        and the intraday job decides it from the exchange calendar instead.
+        """
+        return {
+            symbol: Quote(
+                price=bars[-1].close, as_of=bars[-1].ts, source=self.code,
+            )
+            for symbol, bars in self.get_intraday_bars(symbols).items()
+            if bars
+        }

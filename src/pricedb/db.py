@@ -15,7 +15,7 @@ from collections.abc import Iterable, Sequence
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
-from .models import CorporateAction, DailyBar, FxRate
+from .models import CorporateAction, DailyBar, FxRate, IntradayBar
 
 try:  # psycopg is absent in environments that only run the offline tests
     from psycopg.types.json import Json
@@ -295,3 +295,70 @@ def finish_job(
     notes: str | None = None,
 ) -> None:
     cur.execute(FINISH_JOB, (status, items_ok, items_failed, rows_written, notes, job_id))
+
+
+# --- intraday (P4) -----------------------------------------------------------------
+#
+# Postgres only: intraday never reaches R2. R2 holds daily history, and a 30-minute
+# series would multiply its object count for data the app shows for five days at most.
+
+HOT_INTRADAY_DAYS = 5
+
+UPSERT_INTRADAY = """
+insert into intraday_bars (instrument_id, ts, open, high, low, close, volume, source_id)
+values (%s, %s, %s, %s, %s, %s, %s, %s)
+on conflict (instrument_id, ts) do update set
+    open   = coalesce(excluded.open,   intraday_bars.open),
+    high   = coalesce(excluded.high,   intraday_bars.high),
+    low    = coalesce(excluded.low,    intraday_bars.low),
+    close  = excluded.close,
+    volume = coalesce(excluded.volume, intraday_bars.volume),
+    source_id = excluded.source_id
+"""
+
+# Unbounded growth is the one way this table can threaten the 500 MB ceiling, so the
+# prune runs as part of the job rather than as something to remember.
+PRUNE_INTRADAY = "delete from intraday_bars where ts < %s"
+
+# The previous session's close, which is what a change-on-day figure is measured against.
+# Taken from daily_prices rather than carried forward from latest_quote, so an intraday
+# update cannot slowly turn its own earlier price into the baseline.
+PREV_CLOSES = """
+select distinct on (instrument_id) instrument_id, close
+  from daily_prices
+ where trade_date < %s
+ order by instrument_id, trade_date desc
+"""
+
+
+def intraday_rows(
+    instrument_id: int, bars: Iterable[IntradayBar], source_id: int, *, since: datetime
+) -> list[tuple[Any, ...]]:
+    """Parameter tuples for UPSERT_INTRADAY, trimmed to the retention window.
+
+    Rule 6: a bar with no close, or a non-positive one, is dropped rather than written —
+    the CHECK would reject it anyway and take the whole batch down with it.
+    """
+    return [
+        (instrument_id, b.ts, b.open, b.high, b.low, b.close, b.volume, source_id)
+        for b in bars
+        if b.ts >= since and b.close is not None and b.close > 0
+    ]
+
+
+def write_intraday(cur, rows: Sequence[tuple[Any, ...]]) -> int:
+    if not rows:
+        return 0
+    cur.executemany(UPSERT_INTRADAY, rows)
+    return len(rows)
+
+
+def prune_intraday(cur, *, now: datetime | None = None, days: int = HOT_INTRADAY_DAYS) -> int:
+    cutoff = (now or datetime.now(UTC)) - timedelta(days=days)
+    cur.execute(PRUNE_INTRADAY, (cutoff,))
+    return cur.rowcount
+
+
+def prev_closes(cur, today: date | None = None) -> dict[int, Any]:
+    cur.execute(PREV_CLOSES, (today or date.today(),))
+    return dict(cur.fetchall())

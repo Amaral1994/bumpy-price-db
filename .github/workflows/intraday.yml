@@ -1,0 +1,59 @@
+name: Intraday
+
+# Every 30 minutes across the European and US sessions: 08:00 UTC covers the Xetra /
+# Euronext / LSE open, 21:00 the US close in winter. Hourly would not meet the <=60 min
+# freshness goal, because GitHub cron is best-effort and skips firings outright.
+#
+# Outside those hours the job would find every venue shut and do nothing, so the schedule
+# simply does not fire -- cheaper than running it to learn there is nothing to do.
+on:
+  schedule:
+    - cron: "*/30 8-21 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: "Instrument cap (blank = all backfilled)"
+        type: string
+        default: ""
+      all_venues:
+        description: "Refresh even venues the calendar says are shut"
+        type: boolean
+        default: false
+
+# Two overlapping runs would both read-modify-write latest_quote. A late firing is
+# dropped rather than queued: the next one carries the fresher prices anyway.
+concurrency:
+  group: intraday
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  intraday:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: Refresh
+        env:
+          PYTHONPATH: src
+          GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: |
+          python -m pricedb.intraday \
+            --store r2 \
+            ${{ inputs.all_venues && '--all-venues' || '' }} \
+            ${{ inputs.limit && format('--limit {0}', inputs.limit) || '' }}
