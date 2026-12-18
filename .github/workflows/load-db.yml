@@ -1,0 +1,52 @@
+name: Load Postgres
+
+# Fills the hot slice in Postgres from what is already in R2 (rule 8). Reads no provider
+# except Frankfurter for the FX table, so it is cheap and can be re-run freely: every
+# write is an upsert on the natural key.
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: "Instrument cap (blank = whole universe)"
+        type: string
+        default: ""
+      skip_fx:
+        description: "Skip the FX tables"
+        type: boolean
+        default: false
+
+concurrency:
+  group: load-db
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  load:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: Load
+        env:
+          PYTHONPATH: src
+          GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: |
+          python -m pricedb.loaddb \
+            --store r2 \
+            ${{ inputs.skip_fx && '--skip-fx' || '' }} \
+            ${{ inputs.limit && format('--limit {0}', inputs.limit) || '' }}

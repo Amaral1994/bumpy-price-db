@@ -1,0 +1,50 @@
+name: Backfill
+
+# Manual only, and resumable: the job records progress and skips instruments already
+# marked ok, so a timed-out run continues where it stopped rather than starting over.
+# Start small and widen -- the full universe is ~1,650 instruments.
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: "How many instruments"
+        type: string
+        default: "50"
+      no_resume:
+        description: "Re-fetch instruments already done"
+        type: boolean
+        default: false
+
+concurrency:
+  group: backfill
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: Backfill to R2
+        env:
+          PYTHONPATH: src
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: |
+          python -m pricedb.backfill \
+            --store r2 \
+            --limit ${{ inputs.limit }} \
+            ${{ inputs.no_resume && '--no-resume' || '' }}

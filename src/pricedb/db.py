@@ -12,10 +12,18 @@ NULL arriving from a flaky source can never erase a good value.
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
 from .models import CorporateAction, DailyBar, FxRate
+
+try:  # psycopg is absent in environments that only run the offline tests
+    from psycopg.types.json import Json
+except ImportError:  # pragma: no cover
+    def Json(value):  # type: ignore[misc]
+        import json as _json
+
+        return None if value is None else _json.dumps(value)
 
 HOT_DAILY_YEARS = 2
 
@@ -122,3 +130,168 @@ def write_fx(cur, rows: Sequence[tuple[Any, ...]]) -> int:
         return 0
     cur.executemany(UPSERT_FX, rows)
     return len(rows)
+
+
+# --- instruments -------------------------------------------------------------------
+#
+# Conflict is resolved on (composite_figi, mic) -- the natural key of rule 4 -- and `slug`
+# is deliberately absent from the UPDATE list. Slugs are R2 object paths, so a re-seed
+# that changed one would orphan every history file written under the old name.
+
+INSTRUMENT_COLUMNS = (
+    "slug", "composite_figi", "mic", "figi", "share_class_figi", "mic_segment", "isin",
+    "symbol", "name", "type", "country", "currency", "price_unit", "timezone",
+    "calendar", "yahoo_symbol", "stooq_symbol",
+)
+
+UPSERT_INSTRUMENT = f"""
+insert into instruments ({", ".join(INSTRUMENT_COLUMNS)})
+values ({", ".join(["%s"] * len(INSTRUMENT_COLUMNS))})
+on conflict (composite_figi, mic) do update set
+    figi             = coalesce(excluded.figi,             instruments.figi),
+    share_class_figi = coalesce(excluded.share_class_figi, instruments.share_class_figi),
+    mic_segment      = coalesce(excluded.mic_segment,      instruments.mic_segment),
+    isin             = coalesce(excluded.isin,             instruments.isin),
+    symbol           = excluded.symbol,
+    name             = excluded.name,
+    type             = excluded.type,
+    country          = coalesce(excluded.country,          instruments.country),
+    currency         = excluded.currency,
+    price_unit       = excluded.price_unit,
+    timezone         = excluded.timezone,
+    calendar         = coalesce(excluded.calendar,         instruments.calendar),
+    yahoo_symbol     = coalesce(excluded.yahoo_symbol,     instruments.yahoo_symbol),
+    stooq_symbol     = coalesce(excluded.stooq_symbol,     instruments.stooq_symbol),
+    updated_at       = now()
+"""
+
+UPDATE_DATE_RANGE = """
+update instruments
+   set first_date = least(coalesce(first_date, %s), %s),
+       last_date  = greatest(coalesce(last_date, %s), %s),
+       updated_at = now()
+ where id = %s
+"""
+
+UPSERT_LATEST_QUOTE = """
+insert into latest_quote
+    (instrument_id, price, prev_close, as_of, market_state, is_stale, source_id)
+values (%s, %s, %s, %s, %s, %s, %s)
+on conflict (instrument_id) do update set
+    price        = excluded.price,
+    prev_close   = coalesce(excluded.prev_close, latest_quote.prev_close),
+    as_of        = excluded.as_of,
+    market_state = excluded.market_state,
+    is_stale     = excluded.is_stale,
+    source_id    = excluded.source_id,
+    updated_at   = now()
+"""
+
+UPSERT_FX_LATEST = """
+insert into fx_latest (base, quote, rate, as_of, source_id)
+values (%s, %s, %s, %s, %s)
+on conflict (base, quote) do update set
+    rate = excluded.rate, as_of = excluded.as_of, source_id = excluded.source_id
+"""
+
+# data_flags carries no natural key -- the same finding re-raised on every run would
+# accumulate duplicates. Clearing an instrument's unresolved flags before reinserting
+# keeps a reload idempotent while preserving anything a human has marked resolved.
+CLEAR_FLAGS = "delete from data_flags where instrument_id = %s and resolved = false"
+
+
+def _null(value: str | None) -> str | None:
+    """CSV gives '' for an absent value; the schema wants NULL."""
+    return value or None
+
+
+def instrument_rows(seed_rows: Iterable[dict[str, str]]) -> list[tuple[Any, ...]]:
+    return [
+        tuple(_null(row.get(column)) for column in INSTRUMENT_COLUMNS)
+        for row in seed_rows
+    ]
+
+
+def write_instruments(cur, rows: Sequence[tuple[Any, ...]]) -> int:
+    if not rows:
+        return 0
+    cur.executemany(UPSERT_INSTRUMENT, rows)
+    return len(rows)
+
+
+def instrument_ids(cur) -> dict[str, int]:
+    cur.execute("select slug, id from instruments")
+    return dict(cur.fetchall())
+
+
+def update_date_range(cur, instrument_id: int, first: date, last: date) -> None:
+    cur.execute(UPDATE_DATE_RANGE, (first, first, last, last, instrument_id))
+
+
+def write_latest_quote(
+    cur,
+    instrument_id: int,
+    bar: DailyBar,
+    source_id: int,
+    *,
+    prev_close: Any = None,
+    as_of: Any = None,
+    market_state: str = "closed",
+    is_stale: bool = False,
+) -> None:
+    """Record the most recent close as the current quote.
+
+    Rule 6: a bar whose close is missing or non-positive must not replace a good quote.
+    The schema would reject it anyway; refusing here keeps the error out of the job.
+    """
+    if bar.close is None or bar.close <= 0:
+        return
+    cur.execute(
+        UPSERT_LATEST_QUOTE,
+        (
+            instrument_id,
+            bar.close,
+            prev_close,
+            as_of or datetime.combine(bar.trade_date, time(0, 0), tzinfo=UTC),
+            market_state,
+            is_stale,
+            source_id,
+        ),
+    )
+
+
+def write_fx_latest(cur, rows: Sequence[tuple[Any, ...]]) -> int:
+    if not rows:
+        return 0
+    cur.executemany(UPSERT_FX_LATEST, rows)
+    return len(rows)
+
+
+def replace_flags(cur, instrument_id: int, flags: Sequence[dict[str, Any]]) -> int:
+    """Reload an instrument's unresolved flags, dropping any that no longer apply."""
+    cur.execute(CLEAR_FLAGS, (instrument_id,))
+    rows = [
+        (instrument_id, f.get("trade_date"), f["kind"], Json(f.get("detail")))
+        for f in flags
+    ]
+    if rows:
+        cur.executemany(INSERT_FLAG, rows)
+    return len(rows)
+
+
+def start_job(cur, job: str, run_url: str | None = None) -> int:
+    cur.execute(START_JOB, (job, run_url))
+    return cur.fetchone()[0]
+
+
+def finish_job(
+    cur,
+    job_id: int,
+    *,
+    status: str,
+    items_ok: int = 0,
+    items_failed: int = 0,
+    rows_written: int = 0,
+    notes: str | None = None,
+) -> None:
+    cur.execute(FINISH_JOB, (status, items_ok, items_failed, rows_written, notes, job_id))

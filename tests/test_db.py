@@ -10,10 +10,89 @@ from pricedb.models import CorporateAction, DailyBar, FxRate
 
 @pytest.mark.parametrize(
     "name",
-    ["UPSERT_DAILY", "UPSERT_ACTION", "UPSERT_FX", "INSERT_FLAG", "START_JOB", "FINISH_JOB"],
+    [
+        "UPSERT_DAILY", "UPSERT_ACTION", "UPSERT_FX", "INSERT_FLAG", "START_JOB",
+        "FINISH_JOB", "UPSERT_INSTRUMENT", "UPDATE_DATE_RANGE", "UPSERT_LATEST_QUOTE",
+        "UPSERT_FX_LATEST", "CLEAR_FLAGS",
+    ],
 )
 def test_statements_parse(name):
     pglast.parse_sql(getattr(db, name).replace("%s", "null"))
+
+
+def test_instrument_upsert_never_rewrites_the_slug():
+    """Rule 4: slugs are R2 object paths, so changing one orphans its history files."""
+    assert "slug" in db.UPSERT_INSTRUMENT.split("on conflict")[0]
+    assert "slug" not in db.UPSERT_INSTRUMENT.split("do update set")[1]
+
+
+def test_instrument_upsert_keys_on_the_natural_key():
+    assert "on conflict (composite_figi, mic)" in db.UPSERT_INSTRUMENT
+
+
+def test_instrument_rows_turn_blank_csv_fields_into_null():
+    rows = db.instrument_rows([
+        {"slug": "bbg1-xnas", "composite_figi": "BBG000000001", "mic": "XNAS",
+         "isin": "", "symbol": "A", "name": "A Inc", "type": "stock",
+         "currency": "USD", "price_unit": "major", "timezone": "America/New_York"},
+    ])
+    assert len(rows) == 1
+    assert rows[0][db.INSTRUMENT_COLUMNS.index("isin")] is None
+    assert rows[0][db.INSTRUMENT_COLUMNS.index("slug")] == "bbg1-xnas"
+
+
+def test_date_range_only_ever_widens():
+    """Reloading one year of a ten-year series must not truncate first_date."""
+    assert "least(coalesce(first_date" in db.UPDATE_DATE_RANGE
+    assert "greatest(coalesce(last_date" in db.UPDATE_DATE_RANGE
+
+
+class _Cur:
+    def __init__(self):
+        self.calls = []
+
+    def execute(self, sql, params=None):
+        self.calls.append((sql, params))
+
+    def executemany(self, sql, rows):
+        self.calls.append((sql, list(rows)))
+
+
+def test_latest_quote_refuses_a_non_positive_close():
+    """Rule 6: a bad bar must not replace a good quote."""
+    for bad in (D("0"), D("-1")):
+        cur = _Cur()
+        db.write_latest_quote(
+            cur, 1, DailyBar(trade_date=date(2026, 12, 10), close=bad, source="yahoo"), 1
+        )
+        assert cur.calls == []
+
+
+def test_latest_quote_writes_a_good_close():
+    cur = _Cur()
+    db.write_latest_quote(
+        cur, 7, DailyBar(trade_date=date(2026, 12, 10), close=D("123.45"), source="yahoo"), 1
+    )
+    assert len(cur.calls) == 1
+    assert cur.calls[0][1][0] == 7
+    assert cur.calls[0][1][1] == D("123.45")
+
+
+def test_replace_flags_clears_before_inserting():
+    """Reloading must not accumulate duplicates: data_flags has no natural key."""
+    cur = _Cur()
+    n = db.replace_flags(cur, 3, [{"kind": "jump_gt_50pct", "trade_date": date(2026, 1, 2),
+                                   "detail": {"pct": 61.2}}])
+    assert n == 1
+    assert "delete from data_flags" in cur.calls[0][0]
+    assert cur.calls[0][1] == (3,)
+
+
+def test_replace_flags_with_nothing_still_clears():
+    cur = _Cur()
+    assert db.replace_flags(cur, 3, []) == 0
+    assert len(cur.calls) == 1
+    assert "delete" in cur.calls[0][0]
 
 
 def test_upsert_never_erases_a_good_value_with_null():
