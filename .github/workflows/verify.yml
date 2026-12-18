@@ -1,0 +1,47 @@
+name: Verify secrets
+
+# One-click proof that the eight repository secrets actually work, from a runner, using
+# exactly the credentials the real jobs will use. Manual only -- nothing should run this
+# on a schedule or a push.
+#
+# Read-only against Postgres. Against R2 it writes and then deletes one small object under
+# _healthcheck/, which is the only way to prove the token really has write permission.
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: verify
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # Only what the two checks need; the full requirements file pulls in pandas and
+      # exchange_calendars, which a connectivity check has no use for.
+      - run: pip install "psycopg[binary]>=3.2" "boto3>=1.35"
+
+      - name: Cloudflare R2
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: python scripts/check_r2.py
+
+      # Runs even if R2 failed, so one run tells you about both halves rather than
+      # stopping at the first problem.
+      - name: Supabase Postgres
+        if: always()
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python scripts/check_db.py
