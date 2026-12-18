@@ -118,6 +118,14 @@ Update "Using" as the system grows.
   transaction pooler (6543): no prepared statements, which psycopg uses by default.
 - **GitHub cron is best-effort.** 10–30 min delays and outright skipped firings are routine —
   hence `*/30` during market hours, not hourly, for the ≤60 min freshness goal.
+- **`exchange_calendars` only ships about a year of future sessions** (4.13 ends
+  2027-12-17). Past that, `is_open_on_minute` raises and every venue reads as "undecided",
+  which the intraday job treats as *refresh anyway* rather than *closed* — a wrong
+  "closed" would freeze an instrument permanently. The job prints how many were undecided;
+  all of them means the market-hours filter has stopped working. Upgrade the package.
+- **yfinance drops symbols on its own sqlite cache lock.** A live intraday run logged
+  `['IT']: OperationalError('database is locked')` and returned 49 of 50. Transient and
+  self-healing on the next firing, so it is counted as `no_data`, not as a failure.
 - **Scheduled workflows auto-disable after 60 days** of repo inactivity on public repos, and
   workflow runs do **not** count as activity. `.github/workflows/keepalive.yml` pushes a weekly
   timestamp to a dedicated `keepalive` branch so `main` stays clean. Verify the EOD schedule is
@@ -179,7 +187,7 @@ Each phase must end with a working, testable result.
 | P1 repo, schema, seed | ✅ done | 2026-12-05 | Schema: 10 tables, RLS on all, rule 6 enforced by CHECKs. Seed: **1,648 listings** (1,086 stock / 562 ETF) from S&P 500 + Nasdaq-100 proxy + 14 European indices + 300 US ETFs + 262 UCITS ETFs. 34 tests pass. Rule 4 amended to FIGI — see below. Shortfall vs the ~1,900 target is documented in `seed/README.md`. |
 | P2 adapters + backfill | ✅ done | 2026-12-10 | `PriceSource` protocol + Yahoo and Frankfurter adapters; unit normalisation, rule-6 validation, FX conversion, R2 layout (gzip-member concatenation verified), resumable backfill. **50/50 instruments backfilled**, 449,056 rows, 28.6 MB via the local store. 104 tests. Postgres writer built but never executed — no database exists. |
 | P3 daily EOD + FX | ✅ done | 2026-12-18 | EOD R2 side (incremental `recent` rewrite + year rollover; 96.5% write saving measured). Postgres write layer completed and **executed against the live Supabase project**: instruments upsert, `latest_quote`, `fx_daily`/`fx_latest`, `data_flags` reload, `job_runs`. `loaddb.py` fills the hot slice from R2 rather than from any provider. 158 tests. |
-| P4 intraday | not started | — | |
+| P4 intraday | ✅ done | 2026-12-18 | `get_intraday_bars`/`get_quotes` on the Yahoo adapter; `intraday.py` writes `intraday_bars` (5d, Postgres only) and refreshes `latest_quote`. Market-hours gating via `exchange_calendars`, GBp normalised before storage, 5-day prune in the job. `intraday.yml` on `*/30 8-21 * * 1-5`. **Live run: 49/50 instruments, 692 bars, 49 quotes.** 172 tests. |
 | P5 read API | not started | — | |
 | P6 monitoring & docs | not started | — | |
 
@@ -195,15 +203,22 @@ Measured with 50 of 1,648 instruments loaded:
 | | Measured | Implies at full universe | Free limit |
 |---|---|---|---|
 | R2 history | 28.6 MB (449,355 rows) | ~0.94 GB | 10 GB |
-| Postgres | **15 MB**, 25,181 `daily_prices` rows | ~200 MB (catalog baseline included) | 500 MB |
+| Postgres | **15 MB** — 25,181 `daily_prices`, 692 `intraday_bars`, 1,022 `fx_daily`, 50 quotes, 21 flags | ~200 MB (catalog baseline included) | 500 MB |
 
 The Postgres figure is consistent with P0's ~200 MB estimate, so the 2-year hot slice
 fits with room to spare. Re-measure after widening the universe rather than trusting the
 extrapolation.
 
-Workflows, all `workflow_dispatch`: `verify.yml` (credentials), `migrate.yml` (schema,
-dry-run by default), `backfill.yml` (resumable, 50 at a time), `load-db.yml` (hot slice
-from R2 into Postgres), plus scheduled `eod.yml` and `keepalive.yml`.
+Workflows: `verify.yml` (credentials), `migrate.yml` (schema, dry-run by default),
+`backfill.yml` (resumable, 50 at a time) and `load-db.yml` (hot slice from R2 into
+Postgres) are manual; `eod.yml`, `intraday.yml` and `keepalive.yml` are scheduled.
+
+**Intraday** runs `*/30` from 08:00 to 21:00 UTC on weekdays — about 28 firings a day,
+covering the European open through the US close. It writes to Postgres only and prunes
+`intraday_bars` beyond 5 days in the same job, so the table cannot grow without bound.
+At the full universe that is roughly 21k upserted rows per firing and ~110k rows retained,
+well inside 500 MB; GitHub Actions minutes are free on a public repo. Each firing costs
+one R2 LIST (Class B, 10M/month) and no R2 writes.
 
 **EOD covers only instruments that already have native history in R2**, derived from one
 LIST of the bucket rather than a configured limit, so it widens itself as the backfill
