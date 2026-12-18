@@ -1,0 +1,47 @@
+name: Apply migrations
+
+# The schema is applied from a runner rather than a laptop so that the credential lives in
+# exactly one place: GitHub Secrets. Manual only -- a schema change should never ride along
+# with a push.
+#
+# apply_migrations.py records each file in schema_migrations and refuses a file whose
+# checksum has changed since it was applied, so re-running is safe.
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "List what would run, change nothing"
+        type: boolean
+        default: true
+
+concurrency:
+  group: migrate
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install "psycopg[binary]>=3.2"
+
+      - name: Apply
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          python scripts/apply_migrations.py ${{ inputs.dry_run && '--dry-run' || '' }}
+
+      - name: Show the resulting schema
+        if: ${{ !inputs.dry_run }}
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python scripts/check_db.py
