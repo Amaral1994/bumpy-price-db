@@ -64,7 +64,7 @@ Update "Using" as the system grows.
 | Supabase DB egress | 5 GB/mo | — | **the real ceiling**: ≈870k origin quote reads/mo |
 | Supabase backups | none on free | — | R2 is the backup; dump metadata nightly |
 | R2 storage | 10 GB-month | 28.6 MB in the live bucket (50 of 1,648) | **measured: 0.94 GB** at full universe (9.4%). P0's 430 MB was low — Yahoo history is deeper than assumed |
-| R2 Class A (writes) | 1M/mo | ~1,050 | ~11,500 objects at full universe; EOD writes 3 `recent` + 1 manifest per instrument = **6,592/day ≈ 145k/mo (15%)** |
+| R2 Class A (writes) | 1M/mo | ~1,050 + 4/day (backups) | ~11,500 objects at full universe; EOD writes 3 `recent` + 1 manifest per instrument = **6,592/day ≈ 145k/mo (15%)** |
 | R2 Class B (reads) | 10M/mo | — | egress itself is free |
 | Pages/Workers requests | 100k/day (resets 00:00 UTC) | — | ≈5,000 DAU at 20 calls/user; **over = API errors all day** |
 | Pages/Workers CPU | 10 ms, not configurable | — | drives rules 10 and 11 |
@@ -116,6 +116,15 @@ Update "Using" as the system grows.
   IPv4-only. CI must use the **session-mode pooler** (`aws-0-<region>.pooler.supabase.com:5432`,
   username `postgres.<project-ref>`). The IPv4 add-on needs the paid Pro plan. Avoid the
   transaction pooler (6543): no prepared statements, which psycopg uses by default.
+- **`job_runs.notes` is `jsonb`, and a bare Python `str` does not bind to it.** `text` has
+  no implicit cast to `jsonb` in an `UPDATE SET`, so the first job that actually had a
+  failure to report would have failed *while reporting it*. It never fired because no job
+  had failed. Every job now writes a structured summary on success too, so the binding is
+  exercised on every run rather than only on the bad day.
+- **`eod` reads the seed CSV, not the `instruments` table.** That is why it reports 1,648
+  while `instruments` holds only the 50 that have been loaded — `loaddb` populates the
+  catalogue, so Postgres lists only instruments that actually have data. Not a bug, but
+  the two numbers look contradictory in logs.
 - **RLS without a GRANT denies everything.** 0001 enabled RLS and created `anon_read`
   policies but never granted `select`, and the live API returned `42501 permission denied`
   on every database-backed endpoint. A policy restricts which rows a role that *already*
@@ -209,7 +218,7 @@ Each phase must end with a working, testable result.
 | P3 daily EOD + FX | ✅ done | 2026-12-18 | EOD R2 side (incremental `recent` rewrite + year rollover; 96.5% write saving measured). Postgres write layer completed and **executed against the live Supabase project**: instruments upsert, `latest_quote`, `fx_daily`/`fx_latest`, `data_flags` reload, `job_runs`. `loaddb.py` fills the hot slice from R2 rather than from any provider. 158 tests. |
 | P4 intraday | ✅ done | 2026-12-18 | `get_intraday_bars`/`get_quotes` on the Yahoo adapter; `intraday.py` writes `intraday_bars` (5d, Postgres only) and refreshes `latest_quote`. Market-hours gating via `exchange_calendars`, GBp normalised before storage, 5-day prune in the job. `intraday.yml` on `*/30 8-21 * * 1-5`. **Live run: 49/50 instruments, 692 bars, 49 quotes.** 172 tests. |
 | P5 read API | ✅ done | 2026-12-19 | Cache smoke test **passed** on `pages.dev`. Six endpoints live at `bumpy-price-api.pages.dev`: history (gzip passthrough), quotes, instruments, intraday, fx, health. `docs/API.md` + CI on both suites. Verified live: cache MISS→HIT, 304 on ETag, 400/404 error paths, 11,598-row history stream decoding across the full/recent boundary. 172 Python + 11 edge tests. |
-| P6 monitoring & docs | not started | — | |
+| P6 monitoring & docs | ✅ done | 2026-12-19 | `housekeeping.py` (nightly metadata backup to `backups/{date}/` + prune of `job_runs`/`intraday_bars`/old run summaries) and `monitor.yml` (polls `/v1/health` twice daily, opens one deduplicated issue). Failure reporting is a step **inside** each scheduled job, not a `workflow_run` listener (rule 2). README rewritten for a non-expert. **Live run: backed up 4 tables, 4.9 KB.** 184 tests. |
 
 ### Live infrastructure (18 Dec 2026)
 
@@ -233,6 +242,12 @@ extrapolation.
 R2 `HISTORY` binding, `SUPABASE_URL` + `SUPABASE_ANON_KEY` as Pages secrets). Deployed
 with `cd api && npx wrangler pages deploy --commit-dirty=true`. The anon key is the only
 credential at the edge; `service_role` must never go there.
+
+**Backups:** Supabase free has none. `housekeeping.yml` dumps `instruments`, `sources`,
+`corporate_actions` and `data_flags` to `backups/{YYYYMMDD}/*.ndjson.gz` nightly at 02:30
+UTC — 4.9 KB measured. R2 holds every price but not the catalogue, and `slug` is an R2
+object path (rule 4), so losing `instruments` orphans the history it names. Prices are
+re-derivable from the sources; slugs are not.
 
 Workflows: `verify.yml` (credentials), `migrate.yml` (schema, dry-run by default),
 `backfill.yml` (resumable, 50 at a time) and `load-db.yml` (hot slice from R2 into
