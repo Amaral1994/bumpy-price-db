@@ -198,3 +198,5 @@ DBXW,XETR,ucits_etf_top,,,no_figi
 EL42,XETR,ucits_etf_top,,,no_figi
 EXH3,XETR,ucits_etf_top,,,no_figi
 EXV2,XETR,ucits_etf_top,,,no_figi
+AD,XBRU,bel20,BBG00DGHM1G2,Common Stock,"no_source_for_venue:Ahold Delhaize's Brussels line is real but Yahoo carries only the Amsterdam line, which is already seeded as bbg000bbbbr6-xams"
+DL,XBRU,bel20,BBG00424SSQ0,Common Stock,"delisted:OpenFIGI returns 'No identifier found' for the composite FIGI (Delta Lloyd, acquired 2017)"

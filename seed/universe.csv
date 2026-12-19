@@ -606,8 +606,6 @@ bbg000dl2m25-xbru,BBG000DL2M25,XBRU,BBG000DL2MT6,BBG001SBF032,,,AGFB,Agfa-Gevaer
 bbg000bd8dv7-xbru,BBG000BD8DV7,XBRU,BBG000BD8FR7,BBG001S5ZKQ4,,,BAR,Barco,stock,BE,EUR,major,Europe/Brussels,XBRU,BAR.BR,bar.be,bel20
 bbg000blbqw5-xbru,BBG000BLBQW5,XBRU,BBG000BLBRL5,BBG001S5XDB8,,,BEKB,Bekaert,stock,BE,EUR,major,Europe/Brussels,XBRU,BEKB.BR,bekb.be,bel20
 bbg000c37mn8-xbru,BBG000C37MN8,XBRU,BBG004N7KVN4,BBG001SDDF82,,,BPOST,Bpost,stock,BE,EUR,major,Europe/Brussels,XBRU,BPOST.BR,bpost.be,bel20
-bbg00dghm1g2-xbru,BBG00DGHM1G2,XBRU,BBG00DGHM1H1,BBG001S5WMP4,,,AD,Delhaize Group,stock,BE,EUR,major,Europe/Brussels,XBRU,AD.BR,ad.be,bel20
-bbg00424ssq0-xbru,BBG00424SSQ0,XBRU,BBG00424SSR9,BBG001SDRTR6,,,DL,Delta Lloyd,stock,BE,EUR,major,Europe/Brussels,XBRU,DL.BR,dl.be,bel20
 bbg000brpp68-xbru,BBG000BRPP68,XBRU,BBG000BRPPL1,BBG001SGLMW4,,,DIE,D'Ieteren,stock,BE,EUR,major,Europe/Brussels,XBRU,DIE.BR,die.be,bel20
 bbg000dlvf73-xbru,BBG000DLVF73,XBRU,BBG000DLVFV6,BBG001SB2J26,,,OBEL,Mobistar,stock,BE,EUR,major,Europe/Brussels,XBRU,OBEL.BR,obel.be,bel20
 bbg000bmxf26-xbru,BBG000BMXF26,XBRU,BBG000BMXFH0,BBG001SDTH63,,,NYR,Nyrstar,stock,BE,EUR,major,Europe/Brussels,XBRU,NYR.BR,nyr.be,bel20
@@ -829,7 +827,7 @@ bbg000bvgym2-xcse,BBG000BVGYM2,XCSE,BBG000BVGZ03,BBG001SBV8V6,,,GN,GN Store Nord
 bbg000btbvc9-xcse,BBG000BTBVC9,XCSE,BBG001J78T81,BBG001SHMY28,,,ISS,ISS,stock,DK,DKK,major,Europe/Copenhagen,XCSE,ISS.CO,iss.dk,omxc25
 bbg000bpy717-xcse,BBG000BPY717,XCSE,BBG000BPY7N3,BBG001S9LJ57,,,JYSK,Jyske Bank,stock,DK,DKK,major,Europe/Copenhagen,XCSE,JYSK.CO,jysk.dk,omxc25
 bbg000bscy61-xcse,BBG000BSCY61,XCSE,BBG000BSCYF1,BBG001SGFR32,,,NKT,NKT,stock,DK,DKK,major,Europe/Copenhagen,XCSE,NKT.CO,nkt.dk,omxc25
-bbg00lwmjf87-xcse,BBG00LWMJF87,XCSE,BBG00LWMJF96,BBG00LTS7N75,,,NDA,Nordea Bank Abp,stock,DK,DKK,major,Europe/Copenhagen,XCSE,NDA.CO,nda.dk,omxc25
+bbg00lwmjf87-xcse,BBG00LWMJF87,XCSE,BBG00LWMJF96,BBG00LTS7N75,,,NDA,Nordea Bank Abp,stock,DK,DKK,major,Europe/Copenhagen,XCSE,NDA-DK.CO,nda.dk,omxc25
 bbg000vgfvt3-xcse,BBG000VGFVT3,XCSE,BBG0016S3JL1,BBG001T2CR53,,,PNDORA,Pandora,stock,DK,DKK,major,Europe/Copenhagen,XCSE,PNDORA.CO,pndora.dk,omxc25
 bbg000bmdjj2-xcse,BBG000BMDJJ2,XCSE,BBG000BMDJS2,BBG001S8RFP9,,,RBREW,Royal Unibrew,stock,DK,DKK,major,Europe/Copenhagen,XCSE,RBREW.CO,rbrew.dk,omxc25
 bbg000qmpfl8-xcse,BBG000QMPFL8,XCSE,BBG000QMPGL6,BBG001SCL5C2,,,TRYG,Tryg,stock,DK,DKK,major,Europe/Copenhagen,XCSE,TRYG.CO,tryg.dk,omxc25

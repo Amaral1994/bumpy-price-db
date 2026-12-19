@@ -160,3 +160,28 @@ def test_currency_and_unit_mismatches_are_distinguishable():
     sql = "".join(p.read_text() for p in sorted(Path("db/migrations").glob("*.sql")))
     allowed = set(re.findall(r"'([a-z_]+)'", re.findall(r"kind\s+in\s*\(([^)]*)\)", sql)[-1]))
     assert {"unit_suspect", "currency_mismatch", "no_adj_close"} <= allowed
+
+
+def test_universe_has_no_known_dead_listings():
+    """Two BEL 20 rows could never be priced: Delta Lloyd's composite FIGI is dead, and
+    Ahold Delhaize's Brussels line has no Yahoo feed while its Amsterdam line is already
+    seeded. Re-adding either makes the backfill fail three times on every full run."""
+    import csv
+    from pathlib import Path
+
+    slugs = {r["slug"] for r in csv.DictReader(Path("seed/universe.csv").open(newline=""))}
+    assert "bbg00424ssq0-xbru" not in slugs, "Delta Lloyd is delisted"
+    assert "bbg00dghm1g2-xbru" not in slugs, "duplicates bbg000bbbbr6-xams with no source"
+
+    excluded = Path("seed/unresolved.csv").read_text()
+    assert "BBG00424SSQ0" in excluded and "BBG00DGHM1G2" in excluded, "audit trail missing"
+
+
+def test_nordic_symbols_use_yahoo_share_class_format():
+    """Nordea lists in three countries and Yahoo disambiguates with a -XX suffix.
+    A bare NDA.CO raises YFTzMissingError, which reads as 'delisted' and is not."""
+    import csv
+    from pathlib import Path
+
+    rows = {r["slug"]: r for r in csv.DictReader(Path("seed/universe.csv").open(newline=""))}
+    assert rows["bbg00lwmjf87-xcse"]["yahoo_symbol"] == "NDA-DK.CO"

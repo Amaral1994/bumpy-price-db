@@ -86,8 +86,20 @@ SUFFIX_MIC = {
 US_MICS = {"XNYS", "XNAS", "XASE", "ARCX"}
 
 
+# Yahoo disambiguates a share class that lists in several countries with a country
+# suffix the ticker itself does not carry, and the derivation below cannot invent it.
+# A bare NDA.CO fails with YFTzMissingError -- which reads as "delisted" and is not.
+# Keyed by (ticker, MIC) so the same ticker on another venue is unaffected.
+YAHOO_OVERRIDES: dict[tuple[str, str], str] = {
+    ("NDA", "XCSE"): "NDA-DK.CO",   # Nordea Bank Abp: also -FI.HE and -SE.ST
+}
+
+
 def yahoo_symbol(ticker: str, mic: str) -> str:
     """Map a canonical ticker + MIC to a Yahoo symbol (a mapping column, never a key)."""
+    override = YAHOO_OVERRIDES.get((ticker, mic))
+    if override:
+        return override
     # Yahoo writes share-class dots as dashes everywhere: BRK.B -> BRK-B, BT.A -> BT-A.L
     return f"{ticker.replace('.', '-')}{YAHOO_SUFFIX.get(mic, '')}"
 

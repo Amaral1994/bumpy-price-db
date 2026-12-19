@@ -127,3 +127,17 @@ def test_cross_listings_are_linked_by_share_class(uni):
     assert multi, "expected at least one cross-listed share class"
     for slugs in multi.values():
         assert len(set(slugs)) == len(slugs)
+
+
+def test_yahoo_overrides_survive_a_universe_rebuild():
+    """The override must live in the generator, not only in the committed CSV --
+    otherwise `python -m pricedb.universe.build` silently reverts the fix."""
+    from pricedb.universe.mics import YAHOO_OVERRIDES, YAHOO_SUFFIX, yahoo_symbol
+
+    assert yahoo_symbol("NDA", "XCSE") == "NDA-DK.CO"
+    # The same ticker on another venue must be untouched (XETR's NDA is Aurubis).
+    assert yahoo_symbol("NDA", "XETR") == "NDA.DE"
+    # Every override must actually differ from the plain derivation, or it is dead weight.
+    for (ticker, mic), symbol in YAHOO_OVERRIDES.items():
+        plain = f"{ticker.replace('.', '-')}{YAHOO_SUFFIX.get(mic, '')}"
+        assert symbol != plain, f"{ticker}/{mic} override matches the derivation"

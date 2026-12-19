@@ -116,6 +116,24 @@ Update "Using" as the system grows.
   IPv4-only. CI must use the **session-mode pooler** (`aws-0-<region>.pooler.supabase.com:5432`,
   username `postgres.<project-ref>`). The IPv4 add-on needs the paid Pro plan. Avoid the
   transaction pooler (6543): no prepared statements, which psycopg uses by default.
+- **Yahoo serves another listing's prices under a `.L` ticker.** Measured on the
+  full-universe run: `IHG.L` and `CPG.L` return **USD** major-unit prices, and `IHG.L`
+  tracks the NYSE ADR `IHG` to a ratio of **0.9973 over 20 sessions** — it *is* the ADR.
+  `BCG.L` and `MTLN.L` likewise return EUR from a continental line. The prices are
+  internally consistent and not 100× wrong, but they belong to a different venue than the
+  instrument's `(FIGI, XLON)` identity claims. Flagged `currency_mismatch` and kept per
+  rule 6. **A currency disagreement means a wrong listing; a unit disagreement means a
+  convention difference.** Do not merge the two flags again.
+- **There are no genuine LSE-listed ETFs in the universe**, so the predicted 100× LSE-ETF
+  unit error could not fire. The two XLON rows typed `etf` (`EWG.L`, `SHC.L`) are ordinary
+  FTSE 250 shares — Yahoo reports both as `EQUITY` in `GBp`, and their `minor` unit is
+  correct. The seed's **`type` is wrong for these two**, which affects the `type` filter on
+  `/v1/instruments` but no price. The risk stays latent: it returns the moment a real LSE
+  ETF is added.
+- **Three symbols do not resolve at all:** `DL.BR`, `AD.BR` (Brussels) and `NDA.CO`
+  (Copenhagen) all fail with `YFTzMissingError: possibly delisted; no timezone found`.
+  These are mapping errors from the stale index tables, not dead companies — the same root
+  cause as the Nordic/Belgian shortfall in `seed/README.md`.
 - **`job_runs.notes` is `jsonb`, and a bare Python `str` does not bind to it.** `text` has
   no implicit cast to `jsonb` in an `UPDATE SET`, so the first job that actually had a
   failure to report would have failed *while reporting it*. It never fired because no job
