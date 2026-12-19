@@ -391,11 +391,33 @@ progresses and a schedule firing ahead of the backfill does nothing. Verified 18
       truncation in every consumer. **Storage is the fifth constraint, not the first**
       — ceilings are EOD wall-clock ~3,600 instruments, Postgres hot slice ~6,700,
       R2 Class A ~11,900, R2 storage ~24,000 (stocks) to ~51,000 (ETFs).
-- [ ] **Parallelise the EOD R2 writes.** The real ceiling on universe size. Measured
-      19 Dec: fetching all 1,646 symbols took **104 seconds**; the other **119 minutes**
-      were ~6,600 serial PUTs at ~1.1 s each. At concurrency 16 that is ~8 min, moving
-      the ceiling from ~3,600 instruments to the Postgres limit. Until then a full run is
-      164 min against a 360 min runner cap, so roughly double the universe cannot finish.
+- [x] **Parallelise the EOD R2 writes.** Done 19 Dec 2026. The writes, not the fetch,
+      were the ceiling on universe size: fetching all 1,646 symbols took **104 seconds**
+      while the other **119 minutes** went on ~6,600 serial PUTs at ~1.1 s each — nothing
+      was working hard, every second was spent waiting on a socket. **Measured at
+      concurrency 16 on a 100-instrument run: 0.374 s per instrument against 4.34 s
+      serial, an 11.6× speedup**, which puts a full EOD step at ~11.5 min instead of 121.
+      Total run ~65 min, so the wall-clock ceiling moves from ~3,600 instruments to
+      **~9,050 — past the Postgres hot slice at ~6,745, which is now the binding limit**.
+      Parallel *per instrument*, never per object: `update_one` writes the manifest last,
+      so an interrupted instrument has no manifest and is retried, and splitting one
+      instrument's writes across workers would break that. Results are indexed back into
+      their input slot because `as_completed` yields out of order. `botocore`'s connection
+      pool defaults to **10**, so 16 workers would have serialised on the pool and logged
+      `Connection pool is full` instead of going faster — `MAX_POOL_CONNECTIONS = 64`.
+      `--concurrency 1` restores serial behaviour.
+- [ ] **EOD must not write a bar for a session that is still open.** `end = date.today()`,
+      so the window includes today. Safe for the 23:00 UTC firing with every covered market
+      closed, but it blocks running EOD more than once a day: a midday pass would store
+      Europe's partial in-progress bar as that day's close, self-correcting only on the
+      evening run. The timing cannot be threaded — European closes landed after 07:28 UTC
+      while European markets open at 08:00 — so the fix belongs in the window, not the
+      cron. `venue_is_open` in `intraday.py` already does the test. With that guard EOD
+      becomes safe to run at any hour, which is what makes a **second daily run** (the real
+      remedy for Yahoo publishing European closes late) correct rather than merely
+      tolerable. Gzip output is deterministic (`mtime=0`), so a second pass could also
+      compare bytes and skip unchanged PUTs, making extra runs nearly free in Class A ops
+      instead of doubling them to ~276k/mo.
 - [ ] **Crypto needs its own identity scheme before any row is fetched.** Verified at
       OpenFIGI 19 Dec: `BTC-USD` returns **27 FIGIs**, one per crypto venue, ids beginning
       `KKG` not `BBG`, **`compositeFIGI` null on every one**, and venue codes (`CBSE`,
