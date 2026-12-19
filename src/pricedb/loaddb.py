@@ -212,7 +212,11 @@ def run(
             items_ok=sum(1 for r in summary.results if r.status == "ok"),
             items_failed=len(summary.failures),
             rows_written=summary.daily_rows + summary.fx_rows,
-            notes="; ".join(summary.failures[:5]) or None,
+            notes={"failures": summary.failures[:10],
+                   "instruments": summary.instruments,
+                   "quotes": summary.quotes,
+                   "flags": summary.flags,
+                   "fx_rows": summary.fx_rows},
         )
     conn.commit()
     return summary

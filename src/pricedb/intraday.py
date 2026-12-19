@@ -202,7 +202,13 @@ def run(
             items_ok=summary.instruments,
             items_failed=len(summary.failures),
             rows_written=summary.bars,
-            notes="; ".join(summary.failures[:5]) or None,
+            notes={"failures": summary.failures[:10],
+                   "considered": summary.considered,
+                   "open_venues": summary.open_venues,
+                   "undecided": summary.undecided,
+                   "no_data": summary.no_data,
+                   "quotes": summary.quotes,
+                   "pruned": summary.pruned},
         )
     conn.commit()
     return summary

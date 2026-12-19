@@ -1,0 +1,53 @@
+name: Housekeeping
+
+# Nightly backup + prune. Runs after the EOD job so the backup reflects the day's writes.
+# Supabase free has no backups of any kind, so this is the only copy of the metadata that
+# cannot be regenerated -- above all `instruments`, whose slugs are R2 object paths.
+on:
+  schedule:
+    - cron: "30 2 * * *"
+  workflow_dispatch:
+    inputs:
+      skip_backup:
+        description: Prune only, do not write a backup
+        type: boolean
+        default: false
+
+concurrency:
+  group: housekeeping
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write          # only so a failure can be reported
+
+jobs:
+  housekeeping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+
+      - name: Back up metadata and prune
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          PYTHONPATH: src
+        run: |
+          python -m pricedb.housekeeping --store r2 \
+            ${{ inputs.skip_backup && '--skip-backup' || '' }}
+
+      - uses: ./.github/actions/report-failure
+        if: failure()
+        with:
+          job: housekeeping
+          token: ${{ secrets.GITHUB_TOKEN }}

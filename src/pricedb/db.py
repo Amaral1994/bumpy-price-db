@@ -292,9 +292,22 @@ def finish_job(
     items_ok: int = 0,
     items_failed: int = 0,
     rows_written: int = 0,
-    notes: str | None = None,
+    notes: Any = None,
 ) -> None:
-    cur.execute(FINISH_JOB, (status, items_ok, items_failed, rows_written, notes, job_id))
+    """Close out a job_runs row.
+
+    `notes` is a jsonb column, so a bare Python str binds as text and Postgres will not
+    implicitly cast it -- the first job that actually had something to report would have
+    failed while recording that it failed. Anything passed here is wrapped as JSON; a
+    plain string is kept as a one-element list so the shape is stable for readers.
+    """
+    if notes is None:
+        payload = None
+    elif isinstance(notes, str):
+        payload = Json([notes])
+    else:
+        payload = Json(notes)
+    cur.execute(FINISH_JOB, (status, items_ok, items_failed, rows_written, payload, job_id))
 
 
 # --- intraday (P4) -----------------------------------------------------------------

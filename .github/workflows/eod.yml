@@ -34,6 +34,7 @@ concurrency:
 
 permissions:
   contents: read
+  issues: write          # only so a failure can be reported
 
 jobs:
   eod:
@@ -65,3 +66,9 @@ jobs:
             ${{ inputs.dry_run && '--dry-run' || '' }} \
             ${{ inputs.include_unbackfilled && '--all' || '' }} \
             ${{ inputs.limit && format('--limit {0}', inputs.limit) || '' }}
+
+      - uses: ./.github/actions/report-failure
+        if: failure()
+        with:
+          job: eod
+          token: ${{ secrets.GITHUB_TOKEN }}

@@ -1,0 +1,126 @@
+"""Housekeeping: the backup is the only copy of metadata, and pruning deletes for real."""
+
+from __future__ import annotations
+
+import gzip
+import json
+from datetime import UTC, datetime
+
+import pytest
+
+from pricedb import housekeeping
+from pricedb.storage.local import LocalStore
+
+NOW = datetime(2026, 12, 19, tzinfo=UTC)
+
+
+def _summary(store: LocalStore, stamp: str) -> None:
+    store.put(
+        f"jobs/backfill/{stamp}.json",
+        json.dumps({"items": []}).encode(),
+        content_type="application/json",
+    )
+
+
+class _Cur:
+    """Minimal cursor: records statements and replays scripted rows."""
+
+    def __init__(self, rows=(), rowcount=0):
+        self._rows = list(rows)
+        self.rowcount = rowcount
+        self.statements: list[str] = []
+
+    def execute(self, sql, params=None):
+        self.statements.append(" ".join(sql.split()))
+        self._params = params
+
+    def fetchone(self):
+        return (1,)
+
+    def __iter__(self):
+        return iter(self._rows)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+class _Conn:
+    def __init__(self, cur):
+        self._cur = cur
+        self.commits = 0
+
+    def cursor(self):
+        return self._cur
+
+    def commit(self):
+        self.commits += 1
+
+    def rollback(self):
+        pass
+
+
+def test_backup_writes_gzipped_ndjson_one_row_per_line(tmp_path):
+    store = LocalStore(tmp_path)
+    cur = _Cur(rows=[({"id": 1, "slug": "a-xnys"},), ({"id": 2, "slug": "b-xetr"},)])
+    rows, size = housekeeping.backup_table(_Conn(cur), store, "instruments", "20261219")
+
+    assert rows == 2
+    assert size > 0
+    body = store.get("backups/20261219/instruments.ndjson.gz")
+    lines = gzip.decompress(body).strip().splitlines()
+    assert [json.loads(line)["slug"] for line in lines] == ["a-xnys", "b-xetr"]
+
+
+def test_backup_is_byte_identical_for_identical_input(tmp_path):
+    """mtime=0 keeps the dump deterministic, so an unchanged table does not churn R2."""
+    store = LocalStore(tmp_path)
+    rows = [({"id": 1},)]
+    housekeeping.backup_table(_Conn(_Cur(rows=rows)), store, "sources", "a")
+    housekeeping.backup_table(_Conn(_Cur(rows=rows)), store, "sources", "b")
+    assert store.get("backups/a/sources.ndjson.gz") == store.get("backups/b/sources.ndjson.gz")
+
+
+def test_prune_keeps_the_newest_summary_however_old_it_is(tmp_path):
+    """loaddb reads the latest summary for flags. A quiet month must not erase it."""
+    store = LocalStore(tmp_path)
+    _summary(store, "20240101T000000Z")
+    assert housekeeping.prune_summaries(store, now=NOW) == 0
+    assert store.exists("jobs/backfill/20240101T000000Z.json")
+
+
+def test_prune_deletes_stale_summaries_and_keeps_recent_ones(tmp_path):
+    store = LocalStore(tmp_path)
+    for stamp in ("20240101T000000Z", "20240601T000000Z", "20261218T000000Z"):
+        _summary(store, stamp)
+
+    assert housekeeping.prune_summaries(store, now=NOW) == 2
+    assert not store.exists("jobs/backfill/20240101T000000Z.json")
+    assert not store.exists("jobs/backfill/20240601T000000Z.json")
+    assert store.exists("jobs/backfill/20261218T000000Z.json")
+
+
+def test_prune_is_a_no_op_on_an_empty_bucket(tmp_path):
+    assert housekeeping.prune_summaries(LocalStore(tmp_path), now=NOW) == 0
+
+
+def test_backup_table_names_are_a_fixed_list_not_caller_supplied():
+    """backup_table interpolates the table name into SQL, so the list must be closed."""
+    assert housekeeping.BACKUP_TABLES == (
+        "instruments", "sources", "corporate_actions", "data_flags",
+    )
+    for name in housekeeping.BACKUP_TABLES:
+        assert name.isidentifier(), name
+
+
+def test_instruments_is_backed_up_because_slugs_cannot_be_rederived():
+    # Rule 4: slug is immutable and R2 paths depend on it. Losing the table orphans history.
+    assert "instruments" in housekeeping.BACKUP_TABLES
+
+
+@pytest.mark.parametrize("retention", [housekeeping.JOB_RUN_RETENTION_DAYS,
+                                       housekeeping.SUMMARY_RETENTION_DAYS])
+def test_retention_windows_are_sane(retention):
+    assert 7 <= retention <= 365

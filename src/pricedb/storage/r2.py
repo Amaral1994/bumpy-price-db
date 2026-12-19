@@ -76,6 +76,12 @@ class R2Store:
         except ClientError:
             return False
 
+    def delete(self, key: str) -> bool:
+        """Delete one object. R2 returns success for a key that was never there, so the
+        return value says the key is gone, not that this call removed it."""
+        self._client.delete_object(Bucket=self.bucket, Key=key)
+        return True
+
     def list(self, prefix: str) -> list[StoredObject]:
         out: list[StoredObject] = []
         token: str | None = None

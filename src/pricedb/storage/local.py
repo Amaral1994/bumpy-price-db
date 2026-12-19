@@ -31,6 +31,13 @@ class LocalStore:
     def exists(self, key: str) -> bool:
         return self._path(key).is_file()
 
+    def delete(self, key: str) -> bool:
+        path = self._path(key)
+        if not path.is_file():
+            return False
+        path.unlink()
+        return True
+
     def list(self, prefix: str) -> list[StoredObject]:
         base = self._path(prefix)
         root = base if base.is_dir() else base.parent

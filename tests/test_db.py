@@ -127,3 +127,25 @@ def test_action_and_fx_row_shapes():
 
     fx = [FxRate("EUR", "USD", date(2024, 1, 2), D("1.1"), "frankfurter")]
     assert db.fx_rows(fx, 5) == [("EUR", "USD", date(2024, 1, 2), D("1.1"), 5)]
+
+
+def test_finish_job_wraps_notes_for_the_jsonb_column():
+    """job_runs.notes is jsonb. A bare str binds as text and Postgres will not cast it,
+    so the first job with something to report would have failed while reporting it."""
+    cur = _Cur()
+    db.finish_job(cur, 1, status="partial", notes="one thing went wrong")
+    payload = cur.calls[0][1][4]
+    assert payload is not None
+    assert not isinstance(payload, str), "a raw str would fail against jsonb"
+
+
+def test_finish_job_passes_null_through_untouched():
+    cur = _Cur()
+    db.finish_job(cur, 1, status="ok")
+    assert cur.calls[0][1][4] is None
+
+
+def test_finish_job_accepts_a_structured_summary():
+    cur = _Cur()
+    db.finish_job(cur, 1, status="ok", notes={"failures": [], "rows": 3})
+    assert not isinstance(cur.calls[0][1][4], (str, type(None)))

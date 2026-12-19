@@ -1,0 +1,76 @@
+name: Monitor
+
+# Polls the public API and opens an issue if it is unreachable or reporting stale data.
+#
+# This is the half that a failure hook inside each job cannot cover. GitHub cron is
+# best-effort: a firing can be delayed or skipped outright, and a job that never ran
+# cannot report its own failure. Checking the *output* catches silence as well as errors.
+#
+# Deliberately carries no secrets: it reads the same public endpoint an app would.
+on:
+  schedule:
+    - cron: "0 7,19 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check /v1/health
+        id: check
+        env:
+          API: https://bumpy-price-api.pages.dev
+        run: |
+          set -uo pipefail
+          code=$(curl -sS -o /tmp/health.json -w '%{http_code}' \
+                   --max-time 20 --retry 2 --retry-delay 5 "$API/v1/health" || echo 000)
+          echo "http=$code" >> "$GITHUB_OUTPUT"
+          cat /tmp/health.json 2>/dev/null || true
+          echo
+
+          if [ "$code" != "200" ]; then
+            echo "reason=API returned HTTP $code" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          status=$(jq -r '.status // "unknown"' /tmp/health.json)
+          behind=$(jq -r '(.markets_behind // []) | join(", ")' /tmp/health.json)
+          failed=$(jq -r '[(.jobs // [])[] | select(.status == "failed") | .job] | join(", ")' \
+                     /tmp/health.json)
+
+          if [ "$status" != "ok" ]; then
+            echo "reason=status=$status; markets behind: ${behind:-none}; failed jobs: ${failed:-none}" \
+              >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Report
+        if: steps.check.outputs.reason != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REASON: ${{ steps.check.outputs.reason }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title="API health check is failing"
+          existing=$(gh issue list --state open --label automated --search "$title in:title" \
+                       --json number,title \
+                       --jq "map(select(.title == \"$title\")) | .[0].number // empty")
+          body=$(printf '%s\n\n```\n%s\n```\n\n%s\n' \
+            "\`/v1/health\` reported a problem:" "$REASON" "Run: ${RUN_URL}")
+
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body "$body"
+          else
+            gh label create automated --color ededed \
+              --description "Opened by a workflow, not a person" 2>/dev/null || true
+            gh issue create --title "$title" --label automated --body "$body"
+          fi
+          echo "::error::$REASON"
+          exit 1

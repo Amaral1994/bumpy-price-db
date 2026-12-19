@@ -1,0 +1,45 @@
+name: Report failure
+description: >
+  Open (or update) a GitHub issue when a scheduled job fails. Runs inside the failing
+  workflow rather than in a workflow_run listener, because rule 2 forbids workflow_run
+  with secrets on a public repo.
+
+inputs:
+  job:
+    description: Job name, used as the issue title and dedup key.
+    required: true
+  token:
+    description: GITHUB_TOKEN, needs issues:write.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Open or update the failure issue
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        JOB: ${{ inputs.job }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: |
+        set -euo pipefail
+        title="${JOB} job is failing"
+
+        # One issue per job, reopened rather than duplicated: a broken cron fires daily
+        # and 30 identical issues are worse than none.
+        existing=$(gh issue list --state open --label automated --search "$title in:title" \
+                     --json number,title \
+                     --jq "map(select(.title == \"$title\")) | .[0].number // empty")
+
+        body=$(printf '%s\n\n%s\n' \
+          "The \`${JOB}\` workflow failed." \
+          "Run: ${RUN_URL}")
+
+        if [ -n "$existing" ]; then
+          gh issue comment "$existing" --body "$body"
+          echo "commented on existing issue #$existing"
+        else
+          gh label create automated --color ededed \
+            --description "Opened by a workflow, not a person" 2>/dev/null || true
+          gh issue create --title "$title" --label automated --body "$body"
+        fi

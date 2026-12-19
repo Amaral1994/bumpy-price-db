@@ -28,6 +28,7 @@ concurrency:
 
 permissions:
   contents: read
+  issues: write          # only so a failure can be reported
 
 jobs:
   intraday:
@@ -57,3 +58,9 @@ jobs:
             --store r2 \
             ${{ inputs.all_venues && '--all-venues' || '' }} \
             ${{ inputs.limit && format('--limit {0}', inputs.limit) || '' }}
+
+      - uses: ./.github/actions/report-failure
+        if: failure()
+        with:
+          job: intraday
+          token: ${{ secrets.GITHUB_TOKEN }}
