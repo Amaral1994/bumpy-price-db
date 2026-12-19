@@ -91,6 +91,29 @@ def main() -> int:
                     return 1
                 print(f"PASS  RLS enabled on all {tables} table(s)")
 
+                # RLS without a GRANT denies everything: a policy filters rows a role can
+                # already read. The live API returned 42501 until 0002 fixed exactly this,
+                # so the check asserts both halves from now on.
+                cur.execute(
+                    "select c.relname from pg_class c "
+                    "join pg_namespace n on n.oid = c.relnamespace "
+                    "where n.nspname = 'public' and c.relkind = 'r' "
+                    "and exists (select 1 from pg_policies p "
+                    "            where p.schemaname = 'public' and p.tablename = c.relname "
+                    "            and 'anon' = any(p.roles)) "
+                    "and not has_table_privilege('anon', c.oid, 'select') "
+                    "order by 1"
+                )
+                ungranted = [r[0] for r in cur.fetchall()]
+                if ungranted:
+                    print(
+                        "FAIL  anon has a read policy but no SELECT grant on: "
+                        f"{', '.join(ungranted)}",
+                        file=sys.stderr,
+                    )
+                    return 1
+                print("PASS  anon read policies are backed by matching grants")
+
                 # Supabase free is 500 MB; CLAUDE.md estimates ~200 MB at full universe.
                 # Printing it each run is how that estimate gets checked against reality.
                 cur.execute("select pg_size_pretty(pg_database_size(current_database()))")
