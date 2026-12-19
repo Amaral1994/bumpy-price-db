@@ -63,17 +63,23 @@ def main() -> int:
             print(f"PASS  connected as {who} to {dbname}")
             print(f"      {version.split(' on ')[0]}")
 
+            # Counted apart, because they are protected by different mechanisms and
+            # information_schema.tables lumps them together -- which is how this check
+            # once announced "RLS enabled on all 12 table(s)" after inspecting 11.
             cur.execute(
-                "select count(*) from information_schema.tables where table_schema = 'public'"
+                "select count(*) filter (where relkind = 'r'), "
+                "       count(*) filter (where relkind = 'v') "
+                "  from pg_class c join pg_namespace n on n.oid = c.relnamespace "
+                " where n.nspname = 'public' and relkind in ('r', 'v')"
             )
-            (tables,) = cur.fetchone()
+            tables, views = cur.fetchone()
 
             cur.execute("select to_regclass('public.schema_migrations') is not null")
             (tracked,) = cur.fetchone()
 
             if tracked:
                 cur.execute("select filename, applied_at from schema_migrations order by 1")
-                print(f"PASS  schema applied: {tables} table(s) in public")
+                print(f"PASS  schema applied: {tables} table(s), {views} view(s) in public")
                 for filename, when in cur.fetchall():
                     print(f"      {filename}  {when:%Y-%m-%d %H:%M}")
 
@@ -113,6 +119,29 @@ def main() -> int:
                     )
                     return 1
                 print("PASS  anon read policies are backed by matching grants")
+
+                # A view does not have RLS of its own: it runs with its owner's rights
+                # unless security_invoker is set, so a postgres-owned view handed to anon
+                # reads straight past every policy on the tables underneath it. RLS on all
+                # the tables is worth nothing if one view quietly tunnels under it.
+                cur.execute(
+                    "select c.relname from pg_class c "
+                    "join pg_namespace n on n.oid = c.relnamespace "
+                    "where n.nspname = 'public' and c.relkind = 'v' "
+                    "and has_table_privilege('anon', c.oid, 'select') "
+                    "and not coalesce('security_invoker=true' = any(c.reloptions), false) "
+                    "and not coalesce('security_invoker=on' = any(c.reloptions), false) "
+                    "order by 1"
+                )
+                leaky = [r[0] for r in cur.fetchall()]
+                if leaky:
+                    print(
+                        "FAIL  view(s) readable by anon without security_invoker, so they "
+                        f"bypass RLS: {', '.join(leaky)}",
+                        file=sys.stderr,
+                    )
+                    return 1
+                print(f"PASS  all {views} view(s) run with the caller's privileges")
 
                 # Supabase free is 500 MB; CLAUDE.md estimates ~200 MB at full universe.
                 # Printing it each run is how that estimate gets checked against reality.
