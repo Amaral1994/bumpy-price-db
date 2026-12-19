@@ -24,7 +24,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 
 from .fx import RateTable, convert_series
-from .history import NATIVE, VariantSummary, write_manifest, write_variant
+from .history import NATIVE, VariantSummary, key_manifest, write_manifest, write_variant
 from .normalise import is_fatal, normalise_bar, validate_series
 from .sources.base import SourceError, TemporarySourceError
 from .sources.frankfurter import FrankfurterFx
@@ -182,6 +182,25 @@ def backfill_one(
     return res
 
 
+def completed_slugs(store: ObjectStore) -> set[str]:
+    """Slugs already fully written, derived from the store rather than from local state.
+
+    The manifest is written last, after every currency variant, so its presence means the
+    instrument finished -- a partially written one has no manifest and is retried.
+
+    This is what makes resume work in CI at all. The state file lives in .cache/, which is
+    ephemeral on a GitHub runner, so every scheduled run started from scratch no matter
+    what the workflow claimed. One LIST (Class B, 10M/month) fixes it, and the same trick
+    already backs eod.backfilled_slugs.
+    """
+    marker = "/" + key_manifest("").rsplit("/", 1)[-1]
+    return {
+        obj.key[len("history/"):-len(marker)]
+        for obj in store.list("history/")
+        if obj.key.endswith(marker)
+    }
+
+
 def run(
     *, limit: int | None, store_root: str, resume: bool, slugs: set[str] | None,
     pace: float, boundary: int | None = None,
@@ -194,6 +213,12 @@ def run(
     store = make_store(store_root)
     boundary = boundary or date.today().year
     state = _load_state() if resume else {}
+    done: set[str] = set()
+    if resume:
+        done = completed_slugs(store)
+        local = {s for s, v in state.items() if v.get("status") == "ok"}
+        done |= local
+        print(f"resume: {len(done)} instrument(s) already complete in {store_root}")
 
     print(f"backfill: {len(rows)} instruments -> {store_root} (boundary year {boundary})")
     print("fetching FX history")
@@ -206,7 +231,7 @@ def run(
 
     for i, row in enumerate(rows, 1):
         slug = row["slug"]
-        if resume and state.get(slug, {}).get("status") == "ok":
+        if resume and slug in done:
             results.append(ItemResult(slug=slug, symbol=row["yahoo_symbol"], status="skipped"))
             continue
         try:

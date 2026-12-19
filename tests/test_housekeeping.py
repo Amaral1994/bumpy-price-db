@@ -185,3 +185,19 @@ def test_nordic_symbols_use_yahoo_share_class_format():
 
     rows = {r["slug"]: r for r in csv.DictReader(Path("seed/universe.csv").open(newline=""))}
     assert rows["bbg00lwmjf87-xcse"]["yahoo_symbol"] == "NDA-DK.CO"
+
+
+def test_resume_is_derived_from_the_store_not_a_local_file(tmp_path):
+    """.cache/ is ephemeral on a GitHub runner, so a state file cannot carry resume across
+    workflow runs -- every run restarted from scratch while claiming to resume. The
+    manifest is written last, so its presence is the completion marker."""
+    from pricedb import backfill
+    from pricedb.history import key_manifest, key_series
+
+    store = LocalStore(tmp_path)
+    store.put(key_series("a-xnys", "native", "full"), b"x", content_type="application/x-ndjson")
+    store.put(key_manifest("a-xnys"), b"{}", content_type="application/json")
+    # Half-written: series present, manifest absent. Must be retried, not skipped.
+    store.put(key_series("b-xetr", "native", "full"), b"x", content_type="application/x-ndjson")
+
+    assert backfill.completed_slugs(store) == {"a-xnys"}

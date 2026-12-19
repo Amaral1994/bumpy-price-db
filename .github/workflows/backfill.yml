@@ -1,8 +1,9 @@
 name: Backfill
 
-# Manual only, and resumable: the job records progress and skips instruments already
-# marked ok, so a timed-out run continues where it stopped rather than starting over.
-# Start small and widen -- the full universe is ~1,650 instruments.
+# Manual only, and genuinely resumable: the skip set is derived from the manifests in R2,
+# not from .cache/, which is ephemeral on a runner. Before that fix every run restarted
+# from scratch while the log claimed otherwise. Start small and widen -- the full universe
+# is ~1,650 instruments.
 on:
   workflow_dispatch:
     inputs:
@@ -10,6 +11,10 @@ on:
         description: "How many instruments"
         type: string
         default: "50"
+      slug:
+        description: "Specific slug(s), space-separated (overrides limit)"
+        type: string
+        default: ""
       no_resume:
         description: "Re-fetch instruments already done"
         type: boolean
@@ -43,8 +48,15 @@ jobs:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          # Through the environment, never interpolated into the script: ${{ }} expansion
+          # happens before the shell sees the line, so a crafted input would run as code
+          # in a step that holds every R2 secret.
+          SLUGS: ${{ inputs.slug }}
         run: |
+          slugs=""
+          for s in $SLUGS; do slugs="$slugs --slug $s"; done
+          # shellcheck disable=SC2086
           python -m pricedb.backfill \
-            --store r2 \
+            --store r2 $slugs \
             --limit ${{ inputs.limit }} \
             ${{ inputs.no_resume && '--no-resume' || '' }}
