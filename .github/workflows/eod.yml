@@ -26,6 +26,10 @@ on:
         description: "Also touch instruments with no history in R2 yet"
         type: boolean
         default: false
+      write_concurrency:
+        description: "Instruments written to R2 at once (blank = 16, 1 = serial)"
+        type: string
+        default: ""
 
 # Never let two EOD runs overlap: both would read-modify-write the same recent objects.
 concurrency:
@@ -68,7 +72,8 @@ jobs:
             --store r2 \
             ${{ inputs.dry_run && '--dry-run' || '' }} \
             ${{ inputs.include_unbackfilled && '--all' || '' }} \
-            ${{ inputs.limit && format('--limit {0}', inputs.limit) || '' }}
+            ${{ inputs.limit && format('--limit {0}', inputs.limit) || '' }} \
+            ${{ inputs.write_concurrency && format('--concurrency {0}', inputs.write_concurrency) || '' }}
 
       # R2 is the system of record, but /v1/health and every JSON endpoint read Postgres.
       # eod.py writes R2 only, and load-db.yml was manual, so nothing scheduled moved

@@ -3,7 +3,10 @@
 R2 is never public: `r2.dev` is rate-limited, documented as development-only and gets no
 Cloudflare caching. The read API reaches these objects through a binding instead.
 
-Untested against a live bucket — this environment has no R2 credentials.
+The client is shared across threads: botocore clients are safe for concurrent calls, but
+the connection pool defaults to 10, so a job writing with more workers than that would
+serialise on the pool and log `Connection pool is full`. MAX_POOL_CONNECTIONS sizes it
+above any concurrency the jobs use.
 """
 
 from __future__ import annotations
@@ -13,6 +16,9 @@ import os
 from .base import StoredObject
 
 REQUIRED_ENV = ("R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET")
+
+# Headroom over the jobs' write concurrency; botocore's own default is 10.
+MAX_POOL_CONNECTIONS = 64
 
 
 def _require(name: str) -> str:
@@ -35,8 +41,10 @@ class R2Store:
         account_id: str | None = None,
         access_key_id: str | None = None,
         secret_access_key: str | None = None,
+        max_pool_connections: int = MAX_POOL_CONNECTIONS,
     ) -> None:
         import boto3
+        from botocore.config import Config
 
         self.bucket = bucket or _require("R2_BUCKET")
         account = account_id or _require("R2_ACCOUNT_ID")
@@ -46,6 +54,7 @@ class R2Store:
             aws_access_key_id=access_key_id or _require("R2_ACCESS_KEY_ID"),
             aws_secret_access_key=secret_access_key or _require("R2_SECRET_ACCESS_KEY"),
             region_name="auto",
+            config=Config(max_pool_connections=max_pool_connections),
         )
 
     def put(

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 
@@ -190,9 +191,44 @@ def backfilled_slugs(store: ObjectStore) -> set[str]:
     }
 
 
+DEFAULT_CONCURRENCY = 16
+
+
+def _map_instruments(
+    fn, rows: list[dict[str, str]], *, concurrency: int,
+) -> list[EodResult]:
+    """Apply `fn` to each instrument, up to `concurrency` at a time, in input order.
+
+    The job is latency-bound, not CPU-bound: measured 19 Dec 2026, fetching all 1,646
+    symbols took 104 seconds and the remaining 119 minutes were ~6,600 serial PUTs at
+    ~1.1 s each. Threads are the right tool -- every worker sits in boto3's socket.
+
+    Parallel *per instrument*, never per object. `update_one` writes an instrument's
+    manifest last, after its data files, so an interrupted instrument has no manifest
+    and is retried; splitting one instrument's writes across workers would break that.
+    """
+    if concurrency <= 1:
+        return [fn(row) for row in rows]
+
+    results: list[EodResult | None] = [None] * len(rows)
+    done = 0
+    step = max(1, len(rows) // 10)
+    with ThreadPoolExecutor(max_workers=concurrency) as pool:
+        futures = {pool.submit(fn, row): i for i, row in enumerate(rows)}
+        for fut in as_completed(futures):
+            i = futures[fut]
+            results[i] = fut.result()
+            done += 1
+            if done % step == 0 or done == len(rows):
+                print(f"  {done}/{len(rows)} instruments", flush=True)
+    # fn swallows its own exceptions (rule 12), so no slot can still be None.
+    return [r for r in results if r is not None]
+
+
 def run(
     *, limit: int | None, store_root: str, lookback: int, boundary: int | None = None,
     dry_run: bool = False, only_backfilled: bool = True,
+    concurrency: int = DEFAULT_CONCURRENCY,
 ) -> list[EodResult]:
     rows = load_universe(limit=limit)
     store = make_store(store_root)
@@ -221,24 +257,27 @@ def run(
 
     table = build_rate_table({r["currency"].upper() for r in rows})
 
-    results: list[EodResult] = []
-    for row in rows:
-        bars = window.get(row["yahoo_symbol"], [])
-        if dry_run:
-            results.append(
-                EodResult(row["slug"], row["yahoo_symbol"],
-                          "would_update" if bars else "no_data",
-                          new_dates=[b.trade_date.isoformat() for b in bars])
-            )
-            continue
-        try:
-            results.append(update_one(row, bars, source, table, store, boundary=boundary))
-        except Exception as exc:          # rule 12
-            results.append(EodResult(row["slug"], row["yahoo_symbol"], "failed",
-                                     error=f"{type(exc).__name__}: {exc}"))
+    if dry_run:
+        return [
+            EodResult(row["slug"], row["yahoo_symbol"],
+                      "would_update" if window.get(row["yahoo_symbol"]) else "no_data",
+                      new_dates=[b.trade_date.isoformat()
+                                 for b in window.get(row["yahoo_symbol"], [])])
+            for row in rows
+        ]
 
-    if not dry_run:
-        _write_summary(store, results)
+    def one(row: dict[str, str]) -> EodResult:
+        try:
+            return update_one(
+                row, window.get(row["yahoo_symbol"], []), source, table, store,
+                boundary=boundary,
+            )
+        except Exception as exc:          # rule 12
+            return EodResult(row["slug"], row["yahoo_symbol"], "failed",
+                             error=f"{type(exc).__name__}: {exc}")
+
+    results = _map_instruments(one, rows, concurrency=concurrency)
+    _write_summary(store, results)
     return results
 
 
@@ -270,10 +309,15 @@ def main() -> None:
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--all", dest="only_backfilled", action="store_false",
                     help="include instruments with no history in the store yet")
+    ap.add_argument("--concurrency", type=int, default=DEFAULT_CONCURRENCY,
+                    help="instruments written at once; 1 restores serial behaviour")
     args = ap.parse_args()
+    if args.concurrency < 1:
+        ap.error("--concurrency must be at least 1")
 
     results = run(limit=args.limit, store_root=args.store, lookback=args.lookback,
-                  dry_run=args.dry_run, only_backfilled=args.only_backfilled)
+                  dry_run=args.dry_run, only_backfilled=args.only_backfilled,
+                  concurrency=args.concurrency)
     ok = [r for r in results if r.status == "ok"]
     print(f"\n{'=' * 60}")
     print(f"ok {len(ok)}  no_data {sum(1 for r in results if r.status == 'no_data')}  "

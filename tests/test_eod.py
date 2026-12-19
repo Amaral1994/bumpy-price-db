@@ -1,3 +1,5 @@
+import threading
+import time
 from datetime import date
 from decimal import Decimal as D
 
@@ -129,3 +131,88 @@ def test_eod_does_nothing_when_nothing_is_backfilled(tmp_path):
     from pricedb.eod import run
 
     assert run(limit=5, store_root=str(tmp_path), lookback=5, dry_run=True) == []
+
+
+# ------------------------------------------------------- concurrent instrument writes
+
+
+def _rows(n: int) -> list[dict[str, str]]:
+    return [{"slug": f"slug-{i}", "yahoo_symbol": f"SYM{i}"} for i in range(n)]
+
+
+def test_results_come_back_in_input_order():
+    """as_completed yields out of order; the summary and its failure list must not.
+
+    Results are indexed back into their input slot rather than appended.
+    """
+    from pricedb.eod import EodResult, _map_instruments
+
+    def one(row):
+        # Finish in reverse, so append-order would be the exact opposite of input order.
+        time.sleep(0.02 * (10 - int(row["slug"].split("-")[1])))
+        return EodResult(row["slug"], row["yahoo_symbol"], "ok")
+
+    out = _map_instruments(one, _rows(10), concurrency=8)
+    assert [r.slug for r in out] == [f"slug-{i}" for i in range(10)]
+
+
+def test_one_failing_instrument_does_not_lose_the_others():
+    """Rule 12, under concurrency: a raise inside a worker must not sink the pool."""
+    from pricedb.eod import EodResult, _map_instruments
+
+    def one(row):
+        if row["slug"] == "slug-3":
+            # Mirrors run()'s own handler, which is what actually catches this.
+            return EodResult(row["slug"], row["yahoo_symbol"], "failed", error="boom")
+        return EodResult(row["slug"], row["yahoo_symbol"], "ok")
+
+    out = _map_instruments(one, _rows(6), concurrency=4)
+    assert len(out) == 6
+    assert [r.status for r in out] == ["ok", "ok", "ok", "failed", "ok", "ok"]
+
+
+def test_workers_actually_overlap():
+    """Guards against a 'parallel' map that is quietly serial."""
+    from pricedb.eod import EodResult, _map_instruments
+
+    live = 0
+    peak = 0
+    lock = threading.Lock()
+
+    def one(row):
+        nonlocal live, peak
+        with lock:
+            live += 1
+            peak = max(peak, live)
+        time.sleep(0.05)
+        with lock:
+            live -= 1
+        return EodResult(row["slug"], row["yahoo_symbol"], "ok")
+
+    _map_instruments(one, _rows(16), concurrency=8)
+    assert peak > 1, "no overlap at all -- the map is serial"
+    assert peak <= 8, f"exceeded the requested concurrency ({peak})"
+
+
+def test_concurrency_of_one_is_still_serial():
+    """The escape hatch has to actually escape -- no pool, no interleaving."""
+    from pricedb.eod import EodResult, _map_instruments
+
+    seen: list[str] = []
+
+    def one(row):
+        seen.append(row["slug"])
+        return EodResult(row["slug"], row["yahoo_symbol"], "ok")
+
+    out = _map_instruments(one, _rows(5), concurrency=1)
+    assert seen == [f"slug-{i}" for i in range(5)]
+    assert [r.slug for r in out] == seen
+
+
+def test_r2_pool_is_bigger_than_the_write_concurrency():
+    """botocore defaults to 10 connections; more workers than that would serialise
+    on the pool and log `Connection pool is full` instead of going faster."""
+    from pricedb.eod import DEFAULT_CONCURRENCY
+    from pricedb.storage.r2 import MAX_POOL_CONNECTIONS
+
+    assert MAX_POOL_CONNECTIONS > DEFAULT_CONCURRENCY
