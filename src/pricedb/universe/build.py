@@ -138,7 +138,17 @@ def build(us_etfs: int, ucits_etfs: int) -> pd.DataFrame:
     print(f"\ncandidates before identity resolution: {len(cand)}")
 
     print("\nResolving identity via OpenFIGI")
-    ident = figi.resolve(list(zip(cand["ticker"], cand["mic"], strict=True)))
+    pairs = list(zip(cand["ticker"], cand["mic"], strict=True))
+    # The constituent-list name is an independent check on which same-ticker security
+    # OpenFIGI actually returned; see figi.pick.
+    ident = figi.resolve(
+        pairs,
+        names={
+            (t, m): n
+            for (t, m), n in zip(pairs, cand["name"], strict=True)
+            if isinstance(n, str) and n.strip()
+        },
+    )
 
     recs, bad = [], []
     for row in cand.itertuples(index=False):
@@ -146,9 +156,12 @@ def build(us_etfs: int, ucits_etfs: int) -> pd.DataFrame:
         cfigi, stype = info.get("composite_figi"), info.get("security_type")
         itype = figi.classify(stype)
         if not cfigi or not itype:
+            reason = info.get("rejected") or (
+                "no_figi" if not cfigi else f"type_not_wanted:{stype}"
+            )
             bad.append({"ticker": row.ticker, "mic": row.mic, "source_list": row.source_list,
                         "composite_figi": cfigi, "security_type": stype,
-                        "reason": "no_figi" if not cfigi else f"type_not_wanted:{stype}"})
+                        "reason": reason})
             continue
         ex = EXCHANGES[row.mic]
 

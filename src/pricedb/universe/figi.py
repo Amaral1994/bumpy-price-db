@@ -11,8 +11,10 @@ Limits measured 5 Dec 2026: 10 mapping jobs per request (11 returns HTTP 413) an
 
 from __future__ import annotations
 
+import difflib
 import json
 import os
+import re
 import time
 from pathlib import Path
 
@@ -22,7 +24,10 @@ from .mics import US_MICS
 from .net import UA
 
 ENDPOINT = "https://api.openfigi.com/v3/mapping"
-CACHE = Path(".cache/figi.json")
+# v2: the cache under v1 stored OpenFIGI's *first* match, which was the bug fixed on
+# 19 Dec 2026. Reusing it would make the fix a no-op -- the same trap as editing
+# universe.csv instead of YAHOO_OVERRIDES. A new path forces a clean re-resolution.
+CACHE = Path(".cache/figi.v2.json")
 # Only OpenFIGI's "ETP" is an exchange-traded fund. Deliberately excluded:
 #   Closed-End Fund  UK investment trusts (Scottish Mortgage, F&C, ...). 93 of them sit in
 #                    the FTSE 100/250 lists, but BRIEF.md 2 excludes funds, and typing an
@@ -65,8 +70,81 @@ def _job(ticker: str, mic: str) -> dict:
     return {"idType": "TICKER", "idValue": ticker, "micCode": mic}
 
 
-def resolve(pairs: list[tuple[str, str]], *, progress: bool = True) -> dict[tuple[str, str], dict]:
-    """Resolve (ticker, mic) pairs to FIGI identity. Cached across runs."""
+# Suffixes and corporate-form words that carry no identifying information. Stripping them
+# stops "EUROWAG GROUP PLC" from scoring badly against a seed name of "Eurowag".
+_NOISE = re.compile(
+    r"\b(plc|nv|n\.v|sa|s\.a|ag|se|spa|s\.p\.a|asa|ab|a/s|oyj|inc|corp|co|ltd|limited|"
+    r"holding|holdings|group|the|class|cl|ord|shs|&)\b",
+    re.I,
+)
+# Below this, a name is not the same company by any reading.
+NAME_FLOOR = 0.6
+
+
+def _norm(name: str | None) -> str:
+    cleaned = _NOISE.sub(" ", (name or "").lower().replace(".", " ").replace(",", " "))
+    return " ".join(cleaned.split())
+
+
+def name_score(a: str | None, b: str | None) -> float:
+    """How alike two security names are, 0..1, ignoring corporate-form noise."""
+    return difflib.SequenceMatcher(None, _norm(a), _norm(b)).ratio()
+
+
+def pick(matches: list[dict], expected_name: str | None) -> tuple[dict | None, str | None]:
+    """Choose the match that is actually the listing we asked for.
+
+    **`micCode` does not constrain OpenFIGI to the venue.** Measured 19 Dec 2026: ticker
+    EWG with `micCode: XLON` returns four rows — three iShares MSCI Germany ETF lines on
+    exchCodes EU/XL/E1 and, *fourth*, Eurowag Group on LN. Taking `data[0]`, as this
+    module did until then, stored the ETF's FIGI under a slug claiming to be Eurowag on
+    XLON. Prices fetched from Yahoo's `EWG.L` were the real FTSE 250 share, so correct
+    prices sat under an identity naming a different security — the `IHG.L` mistake moved
+    from the price layer to the key layer, and far worse there, because `slug` is
+    immutable (rule 4) and R2 object paths are built from it.
+
+    "First match wins" is exactly how `yfinance.isin` fails, documented in CLAUDE.md and
+    then repeated here against a different provider.
+
+    The seed `name` comes from the index constituent lists, an independent source, so it
+    is the discriminator. Returns (chosen, reason_it_was_rejected). A name that matches
+    nothing is **not** resolved to a guess: better an entry in `unresolved.csv` than a
+    confidently wrong immutable key.
+    """
+    if not matches:
+        return None, "no_figi"
+    if not expected_name:
+        # No independent name to check against. One match is unambiguous; several are a
+        # coin toss, and a coin toss is what this function exists to stop.
+        return (matches[0], None) if len(matches) == 1 else (None, "ambiguous:no_name")
+
+    scored = sorted(
+        ((name_score(m.get("name"), expected_name), m) for m in matches),
+        key=lambda t: t[0],
+        reverse=True,
+    )
+    best_score, best = scored[0]
+    if best_score < NAME_FLOOR:
+        return None, f"name_mismatch:{best_score:.2f}:{best.get('name')}"
+    # A near-tie between two *different* securities means the name cannot separate them.
+    if len(scored) > 1:
+        runner_score, runner = scored[1]
+        same = (runner.get("compositeFIGI") or "") == (best.get("compositeFIGI") or "")
+        if not same and best_score - runner_score < 0.05:
+            return None, f"ambiguous:{best_score:.2f}~{runner_score:.2f}"
+    return best, None
+
+
+def resolve(
+    pairs: list[tuple[str, str]], *, progress: bool = True,
+    names: dict[tuple[str, str], str] | None = None,
+) -> dict[tuple[str, str], dict]:
+    """Resolve (ticker, mic) pairs to FIGI identity. Cached across runs.
+
+    `names` supplies the constituent-list name per pair, which `pick` needs to tell the
+    venue's own listing from a same-ticker security elsewhere. Without it a pair with
+    several matches resolves to nothing rather than to a guess.
+    """
     cache = _load_cache()
     todo = [p for p in pairs if f"{p[0]}|{p[1]}" not in cache]
     size = _batch_size()
@@ -89,7 +167,9 @@ def resolve(pairs: list[tuple[str, str]], *, progress: bool = True) -> dict[tupl
                     continue
                 r.raise_for_status()
                 for (t, m), res in zip(chunk, r.json(), strict=True):
-                    data = (res.get("data") or [{}])[0]
+                    matches = res.get("data") or []
+                    chosen, reason = pick(matches, (names or {}).get((t, m)))
+                    data = chosen or {}
                     cache[f"{t}|{m}"] = {
                         "composite_figi": data.get("compositeFIGI"),
                         "figi": data.get("figi"),
@@ -97,6 +177,10 @@ def resolve(pairs: list[tuple[str, str]], *, progress: bool = True) -> dict[tupl
                         "security_type": data.get("securityType"),
                         "name": data.get("name"),
                         "exch_code": data.get("exchCode"),
+                        # Kept so a rejected pair explains itself in unresolved.csv
+                        # instead of looking like OpenFIGI simply had nothing.
+                        "candidates": len(matches),
+                        "rejected": reason,
                     }
                 break
             except requests.RequestException:
