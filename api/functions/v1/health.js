@@ -33,7 +33,8 @@ async function health(env) {
       limit: "20",
     }),
     select(env, "market_freshness", {
-      select: "mic,instruments,last_trade_date,stale_quotes",
+      select:
+        "mic,instruments,oldest_last_date,newest_last_date,instruments_behind,stale_quotes",
       order: "mic.asc",
     }),
   ]);
@@ -44,16 +45,16 @@ async function health(env) {
   const markets = freshness.map((f) => ({
     mic: f.mic.trim(),
     instruments: f.instruments,
-    last_trade_date: f.last_trade_date,
+    // The stalest instrument, not the freshest: a venue is only as current as its worst
+    // line. Grouping on max let XETR read "18 Dec" on 13 instruments out of 342.
+    oldest_last_date: f.oldest_last_date,
+    newest_last_date: f.newest_last_date,
+    instruments_behind: f.instruments_behind,
     stale_quotes: f.stale_quotes,
   }));
 
-  const cutoff = isoDaysAgo(STALE_DAYS);
-  const behind = markets.filter((f) => f.last_trade_date < cutoff);
+  const { behind, stale, total, lagging } = summarise(markets, isoDaysAgo(STALE_DAYS));
   const failedJobs = [...latestPerJob.values()].filter((r) => r.status === "failed");
-  const stale = markets.reduce((n, f) => n + f.stale_quotes, 0);
-  const total = markets.reduce((n, f) => n + f.instruments, 0);
-
   const degraded = behind.length > 0 || failedJobs.length > 0;
 
   return json(
@@ -62,12 +63,28 @@ async function health(env) {
       generated_at: new Date().toISOString(),
       instruments: total,
       stale_quotes: stale,
+      instruments_behind: lagging,
       markets_behind: behind.map((f) => f.mic),
       jobs: [...latestPerJob.values()].sort((a, b) => a.job.localeCompare(b.job)),
       freshness: markets,
     },
     { ttl: TTL.health },
   );
+}
+
+// Exported only so the freshness rule can be pinned by a test. Two releases running, this
+// endpoint reported health it could not actually see -- first a truncated 1,000-row sample,
+// then an aggregate (max over last_date) that could only ever flatter the picture. A plain
+// function with a test is cheaper than reading the filter correctly a third time.
+export function summarise(markets, cutoff) {
+  return {
+    // The *stalest* instrument decides whether a venue is behind.
+    behind: markets.filter((f) => f.oldest_last_date < cutoff),
+    stale: markets.reduce((n, f) => n + f.stale_quotes, 0),
+    total: markets.reduce((n, f) => n + f.instruments, 0),
+    // Reported, never alarmed on: see the note at the call site.
+    lagging: markets.reduce((n, f) => n + f.instruments_behind, 0),
+  };
 }
 
 function isoDaysAgo(days) {

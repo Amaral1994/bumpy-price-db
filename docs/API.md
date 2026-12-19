@@ -191,17 +191,29 @@ Freshness per market and the last run of each job. No parameters.
 {
   "status": "ok",
   "generated_at": "2026-12-18T23:30:00Z",
+  "instruments": 1646,
+  "stale_quotes": 0,
+  "instruments_behind": 251,
+  "markets_behind": [],
   "jobs": [
     {"job": "eod", "status": "ok", "finished_at": "2026-12-18T23:12:04Z",
-     "items_ok": 50, "items_failed": 0}
+     "items_ok": 1646, "items_failed": 0}
   ],
   "freshness": [
-    {"mic": "XNAS", "last_trade_date": "2026-12-18", "instruments": 31}
+    {"mic": "XETR", "instruments": 342, "oldest_last_date": "2026-12-17",
+     "newest_last_date": "2026-12-18", "instruments_behind": 251, "stale_quotes": 0}
   ]
 }
 ```
 
-`status` is `ok`, `degraded` (a job failed or data is behind) or `down`.
+`status` is `ok`, `degraded` (a job failed, or a market's **stalest** instrument is more
+than 4 days old) or `down`.
+
+**Read `oldest_last_date`, not `newest_last_date`, to judge whether a market is current.**
+A venue is only as fresh as its worst instrument, and the two differ in normal operation:
+Yahoo publishes some lines' closes hours after others, so `instruments_behind` is
+routinely nonzero for part of the day and deliberately does **not** degrade the status.
+It is reported so a partial lag is visible rather than hidden behind an aggregate.
 
 ---
 

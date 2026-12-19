@@ -8,6 +8,7 @@ import {
   ApiError, TTL, cacheKey, readCurrency, readDate, readLimit,
 } from "../lib/http.js";
 import { splitSymbol } from "../lib/instruments.js";
+import { summarise } from "../functions/v1/health.js";
 
 const u = (qs) => new URL(`https://example.test/v1/thing${qs}`);
 
@@ -111,4 +112,53 @@ test("paging stops on a short page and flags only a real cap hit", () => {
   assert.deepEqual(pageUp(1000, 20, 1000), { got: 1000, truncated: false });
   assert.deepEqual(pageUp(999, 20, 1000), { got: 999, truncated: false });
   assert.deepEqual(pageUp(50000, 20, 1000), { got: 20000, truncated: true });
+});
+
+// --------------------------------------------------------- /v1/health freshness rule
+
+test("a venue is judged by its stalest instrument, not its freshest", () => {
+  // The XETR case of 19 Dec 2026: 13 instruments current, 329 a session behind. Grouping
+  // on max made the whole venue read "18 Dec" and /v1/health reported ~320 behind against
+  // a true 773 of 1,646 -- blind in the one endpoint built to detect staleness.
+  const markets = [
+    {
+      mic: "XETR",
+      instruments: 342,
+      oldest_last_date: "2026-12-10",
+      newest_last_date: "2026-12-18",
+      instruments_behind: 329,
+      stale_quotes: 0,
+    },
+  ];
+  const { behind } = summarise(markets, "2026-12-15");
+  assert.equal(behind.length, 1, "a venue whose worst line is 8 days old is behind");
+});
+
+test("a partial lag is counted but does not make a market behind", () => {
+  // Yahoo publishes some lines' closes hours after others, so instruments_behind is
+  // routinely nonzero. Degrading on it would open an issue every single day.
+  const markets = [
+    {
+      mic: "XETR",
+      instruments: 342,
+      oldest_last_date: "2026-12-17",
+      newest_last_date: "2026-12-18",
+      instruments_behind: 251,
+      stale_quotes: 0,
+    },
+  ];
+  const { behind, lagging } = summarise(markets, "2026-12-15");
+  assert.equal(behind.length, 0, "one session behind is not a stale venue");
+  assert.equal(lagging, 251, "but it is still reported");
+});
+
+test("totals add up across markets", () => {
+  const markets = [
+    { mic: "A", instruments: 10, oldest_last_date: "2026-12-18", instruments_behind: 1, stale_quotes: 2 },
+    { mic: "B", instruments: 5, oldest_last_date: "2026-12-18", instruments_behind: 0, stale_quotes: 3 },
+  ];
+  const { total, stale, lagging } = summarise(markets, "2026-12-15");
+  assert.equal(total, 15);
+  assert.equal(stale, 5);
+  assert.equal(lagging, 1);
 });
