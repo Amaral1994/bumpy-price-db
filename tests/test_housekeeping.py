@@ -201,3 +201,32 @@ def test_resume_is_derived_from_the_store_not_a_local_file(tmp_path):
     store.put(key_series("b-xetr", "native", "full"), b"x", content_type="application/x-ndjson")
 
     assert backfill.completed_slugs(store) == {"a-xnys"}
+
+
+def test_something_scheduled_writes_the_hot_slice():
+    """R2 is the system of record, but every JSON endpoint reads Postgres. eod.py writes
+    R2 only, so if no scheduled workflow runs loaddb then instruments.last_date freezes and
+    /v1/health slowly reports every venue as behind -- a missing pipeline stage disguised
+    as a stale market."""
+    import re
+    from pathlib import Path
+
+    scheduled = [
+        p for p in Path(".github/workflows").glob("*.yml")
+        if re.search(r"^on:.*?^\s*schedule:", p.read_text(), re.S | re.M)
+    ]
+    assert scheduled, "no scheduled workflows found -- the pattern stopped matching"
+    assert any("pricedb.loaddb" in p.read_text() for p in scheduled), (
+        "no scheduled workflow runs loaddb; daily_prices and instruments.last_date "
+        "would never advance"
+    )
+
+
+def test_eod_itself_has_no_database_path():
+    """Pins the reason the step above exists: eod.py is R2-only by design, so the hot
+    slice must be filled by something else in the same run."""
+    from pathlib import Path
+
+    src = Path("src/pricedb/eod.py").read_text()
+    assert "psycopg" not in src
+    assert "db." not in src.replace("pricedb.", "")
