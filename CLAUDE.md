@@ -369,11 +369,16 @@ progresses and a schedule firing ahead of the backfill does nothing. Verified 18
       A reload clears an instrument's *unresolved* flags first, since `data_flags` has no
       natural key; anything marked resolved survives.
 - [x] **Scale the backfill to the full universe.** Done 19 Dec 2026: 1,646/1,646.
-- [ ] **Six European venues sit one session behind** (XBRU, XCSE, XHEL, XLIS, XLON, XSTO
-      at 17 Dec while XETR/XPAR/US are at 18 Dec). Inside the 4-day staleness threshold, so
-      `/v1/health` reads `ok`. Expected to close on the next EOD run — verify rather than
-      assume, since a persistent one-session lag would mean Yahoo publishes those closes
-      later than the job runs.
+- [ ] **European venues lag by a session, and it is a publication delay, not a bug.**
+      Investigated 19 Dec. Yahoo had not published Friday's European closes when EOD
+      fetched at **07:28 UTC**; a direct `Ticker.history` and the job's own
+      `get_daily_window` both returned 18 Dec for SAP.DE, ULVR.L, NESN.SW, AD.AS, OR.PA,
+      NOVO-B.CO and ERIC-B.ST by **10:40**. So the code is right and the schedule was
+      early — hence the `0 12 * * 2-6` catch-up. **The real count was far worse than
+      `/v1/health` reported: 773 of 1,646 instruments were a session behind, not the
+      ~320 in six venues.** XETR read "18 Dec" on the strength of 13 instruments out of
+      342. Verify a catch-up by paging `/v1/instruments?exchange=` per venue, never by
+      the health summary, until the view below is fixed.
 - [ ] **The two mistyped XLON rows.** `EWG.L` and `SHC.L` are FTSE 250 ordinary shares
       typed `etf` in the seed. Prices and units are correct; only the `type` filter on
       `/v1/instruments` is wrong.
@@ -406,18 +411,21 @@ progresses and a schedule firing ahead of the backfill does nothing. Verified 18
       pool defaults to **10**, so 16 workers would have serialised on the pool and logged
       `Connection pool is full` instead of going faster — `MAX_POOL_CONNECTIONS = 64`.
       `--concurrency 1` restores serial behaviour.
-- [ ] **EOD must not write a bar for a session that is still open.** `end = date.today()`,
+- [x] **EOD must not write a bar for a session that is still open.** Done 19 Dec 2026, and
+      a second pass now runs `0 12 * * 2-6` alongside the 23:00 primary. `end = date.today()`,
       so the window includes today. Safe for the 23:00 UTC firing with every covered market
       closed, but it blocks running EOD more than once a day: a midday pass would store
       Europe's partial in-progress bar as that day's close, self-correcting only on the
       evening run. The timing cannot be threaded — European closes landed after 07:28 UTC
       while European markets open at 08:00 — so the fix belongs in the window, not the
       cron. `venue_is_open` in `intraday.py` already does the test. With that guard EOD
-      becomes safe to run at any hour, which is what makes a **second daily run** (the real
-      remedy for Yahoo publishing European closes late) correct rather than merely
-      tolerable. Gzip output is deterministic (`mtime=0`), so a second pass could also
-      compare bytes and skip unchanged PUTs, making extra runs nearly free in Class A ops
-      instead of doubling them to ~276k/mo.
+      becomes safe to run at any hour, which is what makes the **second daily run** (the
+      real remedy for Yahoo publishing European closes late) correct rather than merely
+      tolerable. **Undecided means still open here, the opposite of
+      `intraday.venue_is_open`** — there a wrong "closed" freezes an instrument forever,
+      here it stores a provisional price, while a wrong "open" only defers the bar to the
+      next run where it is yesterday and lands anyway. A test states the polarity so it
+      does not get "fixed" to match intraday.
 - [ ] **Crypto needs its own identity scheme before any row is fetched.** Verified at
       OpenFIGI 19 Dec: `BTC-USD` returns **27 FIGIs**, one per crypto venue, ids beginning
       `KKG` not `BBG`, **`compositeFIGI` null on every one**, and venue codes (`CBSE`,
@@ -427,5 +435,24 @@ progresses and a schedule firing ahead of the backfill does nothing. Verified 18
       and `ETH` to **Eurotech SpA** — the `yfinance.isin` failure mode again. Yahoo's
       `BTC-USD` is a synthetic aggregate matching none of the 27, so storing it under a
       venue-specific identity would be the `IHG.L` mistake made structurally.
+- [ ] **`market_freshness` reports the freshest instrument per venue, not the stalest.**
+      The view uses `max(i.last_date)`, so one current instrument makes a whole venue read
+      current — XETR showed 18 Dec with 329 of 342 at 17 Dec. **This is the second time
+      `/v1/health` has been blind in the one endpoint built to detect staleness**: 0006
+      added the view to fix PostgREST's silent 1,000-row cap and introduced this instead.
+      It wants `min(last_date)` plus a count of how many are behind, not a max.
+- [ ] **`/v1/history` and `/v1/quotes` disagree about symbols, and about currency.**
+      `/v1/quotes?symbols=ULVR.L` resolves (P5 taught it to fall back to `yahoo_symbol`
+      for the `BMW.DE` case) but `/v1/history/ULVR.L` 404s, because it resolves through
+      `splitSymbol`, which only recognises a 4-letter MIC suffix. An app that gets a
+      working quote for a symbol then 404s on its chart. Separately,
+      `/v1/history/AAPL?currency=USD` 404s with *"has no USD series. Available: EOD, GBP,
+      native"* — correct, since a USD-native instrument stores no duplicate USD file, but
+      "give me Apple in dollars" is the most natural request in the system. A request for
+      the native currency should serve the native file.
+- [ ] **Cheap EOD follow-ups.** Gzip output is deterministic (`mtime=0`), so a pass could
+      compare bytes and skip unchanged PUTs — that makes the second daily run nearly free
+      in Class A ops instead of taking it to ~283k/mo. And `limit` reaches only the EOD
+      step, so a 60-instrument test run still pays for a full ~54 min Postgres load.
 - [ ] **Improve Nordic/Belgian resolution.** OMX Stockholm 30 yields 8 of 30 (Swedish share-class
       ticker format) and BEL 20 yields 11 of 21 (stale Wikipedia table).
