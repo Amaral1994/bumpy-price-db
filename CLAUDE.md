@@ -417,8 +417,17 @@ progresses and a schedule firing ahead of the backfill does nothing. Verified 18
       takes the unit from the source's own currency string and raises `unit_suspect` on
       disagreement. No corrections fired across the 50-instrument run, so the seeded XLON rows
       are correct — but see the LSE ETF gotcha before widening the universe.
-- [ ] **Decide whether to truncate pre-1999 LSE history.** Yahoo's 1990s LSE data mixes scales
-      (see gotchas). Currently flagged and kept, per rule 6.
+- [ ] **Decide whether to truncate pre-1999 LSE history. Scoped 19 Dec 2026, and it is
+      far narrower than it looked.** Measured over all 246 XLON instruments: 115 have
+      pre-1999 history, **267,712 pre-1999 rows**, and across them **282** day-over-day
+      moves >50% before 1999 against **25** from 1999 on. But only **15 of 115
+      instruments are affected at all**, and three of them — `COA` 125, `ULVR` 99,
+      `BA` 34 — account for **258 of the 282 (91%)**. So blanket truncation would discard
+      267,712 rows to fix 282 points in 15 instruments. Repair is no better: of ULVR's 99,
+      only 34 are isolated single-day spikes (COA 38 of 125, BA 11 of 34) — the rest come
+      in runs, and rule 6 forbids guessing a replacement. The live options are therefore
+      **truncate only the 15 affected**, or **expose a per-instrument "clean from" date**
+      and let the app default charts to it.
 - [x] **Load the backfill's `data_flags` into Postgres.** Done 18 Dec 2026; 21 flags loaded.
       Correction: there is no `*.flags.ndjson` file — the rows live under `items[].flag_rows`
       inside each `jobs/backfill/{stamp}.json` summary, which is what `loaddb.py` reads.
@@ -577,6 +586,14 @@ progresses and a schedule firing ahead of the backfill does nothing. Verified 18
       native"* — correct, since a USD-native instrument stores no duplicate USD file, but
       "give me Apple in dollars" is the most natural request in the system. A request for
       the native currency should serve the native file.
+- [ ] **`/v1/instruments` silently ignores `offset`.** It pages by `next_cursor`, but an
+      `offset` parameter is accepted and discarded, so `?exchange=XLON&limit=200&offset=200`
+      returns the *same* 200 rows as offset 0 — and a caller that trusts it reads 400
+      instruments where there are 246. **Unknown parameters being ignored rather than
+      rejected has now produced a wrong number three times** (`mic=` instead of
+      `exchange=`, a 60-row limit covering no lagging venue, and this), each time in
+      analysis rather than in the app. Either honour `offset` or reject unrecognised
+      query parameters with a 400; silently ignoring them is the trap.
 - [ ] **Cheap EOD follow-ups.** Gzip output is deterministic (`mtime=0`), so a pass could
       compare bytes and skip unchanged PUTs — that makes the second daily run nearly free
       in Class A ops instead of taking it to ~283k/mo. And `limit` reaches only the EOD
