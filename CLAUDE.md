@@ -377,5 +377,33 @@ progresses and a schedule firing ahead of the backfill does nothing. Verified 18
 - [ ] **The two mistyped XLON rows.** `EWG.L` and `SHC.L` are FTSE 250 ordinary shares
       typed `etf` in the seed. Prices and units are correct; only the `type` filter on
       `/v1/instruments` is wrong.
+- [x] **Keep precomputing the currency variants — decided 19 Dec 2026.** Revisit only if
+      storage becomes binding, and it is nowhere near: measured per-asset cost is
+      **65.5 bytes/row across all variants**, 0.427 MB per stock and 0.194 MB per ETF
+      (ETFs are young — median 12.3y history against 27.1y for stocks). Dropping to
+      native-only would reclaim ~395 MB of 610 MB, i.e. 4 points of a 10 GB allowance.
+      Measured why it cannot move to the edge instead: converting Apple's 11,598 rows
+      costs **36 ms** against a hard 10 ms CPU budget (gunzip 1.7, parse 2.8, the
+      arithmetic itself 0.5, re-serialise 6.8, **re-gzip 24.8**) — on a laptop with
+      native zlib, so that is a floor, not an estimate. Touching the bytes is what
+      costs; the conversion is free. Converting on the *client* is the viable form if
+      it is ever wanted, at the price of re-implementing rule 7 and the 1999 FX
+      truncation in every consumer. **Storage is the fifth constraint, not the first**
+      — ceilings are EOD wall-clock ~3,600 instruments, Postgres hot slice ~6,700,
+      R2 Class A ~11,900, R2 storage ~24,000 (stocks) to ~51,000 (ETFs).
+- [ ] **Parallelise the EOD R2 writes.** The real ceiling on universe size. Measured
+      19 Dec: fetching all 1,646 symbols took **104 seconds**; the other **119 minutes**
+      were ~6,600 serial PUTs at ~1.1 s each. At concurrency 16 that is ~8 min, moving
+      the ceiling from ~3,600 instruments to the Postgres limit. Until then a full run is
+      164 min against a 360 min runner cap, so roughly double the universe cannot finish.
+- [ ] **Crypto needs its own identity scheme before any row is fetched.** Verified at
+      OpenFIGI 19 Dec: `BTC-USD` returns **27 FIGIs**, one per crypto venue, ids beginning
+      `KKG` not `BBG`, **`compositeFIGI` null on every one**, and venue codes (`CBSE`,
+      `KRKN`, `GMNI`) that are proprietary, not ISO MICs. So rule 4's `(compositeFIGI, MIC)`
+      breaks on both halves, and `slug` is immutable, so it cannot be retrofitted. The
+      bare tickers are a trap: `BTC` resolves to **BTC Health Ltd** (Australian equity)
+      and `ETH` to **Eurotech SpA** — the `yfinance.isin` failure mode again. Yahoo's
+      `BTC-USD` is a synthetic aggregate matching none of the 27, so storing it under a
+      venue-specific identity would be the `IHG.L` mistake made structurally.
 - [ ] **Improve Nordic/Belgian resolution.** OMX Stockholm 30 yields 8 of 30 (Swedish share-class
       ticker format) and BEL 20 yields 11 of 21 (stale Wikipedia table).
