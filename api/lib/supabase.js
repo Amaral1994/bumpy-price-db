@@ -44,6 +44,11 @@ export async function select(env, path, params = {}, { headers = {} } = {}) {
 }
 
 /** PostgREST `in` filter: in.("A","B"). Quoting matters for symbols containing a dot. */
+// PostgREST refuses to return more than this many rows per request, whatever `limit`
+// says (Supabase sets db-max-rows). Asking for 5000 and getting 1000 is silent, so any
+// query that can exceed it must page or say it truncated.
+export const MAX_ROWS = 1000;
+
 export function inList(values) {
   return `in.(${values.map((v) => `"${String(v).replace(/"/g, '')}"`).join(",")})`;
 }

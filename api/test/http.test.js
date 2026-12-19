@@ -87,3 +87,28 @@ test("a cross against EUR is dated by its real leg, not by the synthetic one", (
   assert.equal(effective("2026-12-17", "2026-12-18"), "2026-12-17");
   assert.equal(effective(null, null), null);
 });
+
+test("MAX_ROWS matches PostgREST's server-side cap, not a wished-for limit", async () => {
+  const { MAX_ROWS } = await import("../lib/supabase.js");
+  // Asking for more is silently ignored: /v1/health reported 1000 of 1646 instruments
+  // and computed freshness from the truncated sample.
+  assert.equal(MAX_ROWS, 1000);
+});
+
+test("paging stops on a short page and flags only a real cap hit", () => {
+  // Mirrors the loop in fx.js: a short batch ends the series; only exhausting every
+  // page means the answer is incomplete.
+  const pageUp = (total, maxPages, pageSize) => {
+    let got = 0;
+    for (let page = 0; ; page += 1) {
+      if (page >= maxPages) return { got, truncated: true };
+      const batch = Math.max(0, Math.min(pageSize, total - got));
+      got += batch;
+      if (batch < pageSize) return { got, truncated: false };
+    }
+  };
+  assert.deepEqual(pageUp(2500, 20, 1000), { got: 2500, truncated: false });
+  assert.deepEqual(pageUp(1000, 20, 1000), { got: 1000, truncated: false });
+  assert.deepEqual(pageUp(999, 20, 1000), { got: 999, truncated: false });
+  assert.deepEqual(pageUp(50000, 20, 1000), { got: 20000, truncated: true });
+});

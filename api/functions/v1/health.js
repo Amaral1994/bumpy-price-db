@@ -22,41 +22,37 @@ export async function onRequestGet(context) {
 }
 
 async function health(env) {
-  const [jobs, instruments, quotes] = await Promise.all([
+  // market_freshness is a grouped view, not the instruments table. PostgREST caps rows at
+  // 1,000 server-side, so scanning instruments under-counted the universe and computed
+  // freshness from a truncated sample -- in the one endpoint whose job is spotting
+  // staleness. Fifteen rows also cost far less of the 10 ms budget.
+  const [jobs, freshness] = await Promise.all([
     select(env, "job_runs", {
       select: "job,status,started_at,finished_at,items_ok,items_failed,rows_written",
       order: "started_at.desc",
       limit: "20",
     }),
-    select(env, "instruments", {
-      select: "mic,last_date",
-      last_date: "not.is.null",
-      limit: "5000",
+    select(env, "market_freshness", {
+      select: "mic,instruments,last_trade_date,stale_quotes",
+      order: "mic.asc",
     }),
-    select(env, "latest_quote", { select: "instrument_id,is_stale", limit: "5000" }),
   ]);
 
   const latestPerJob = new Map();
   for (const run of jobs) if (!latestPerJob.has(run.job)) latestPerJob.set(run.job, run);
 
-  const perMic = new Map();
-  for (const row of instruments) {
-    const mic = row.mic.trim();
-    const current = perMic.get(mic);
-    if (!current || row.last_date > current.last_trade_date) {
-      perMic.set(mic, { mic, last_trade_date: row.last_date, instruments: 0 });
-    }
-  }
-  for (const row of instruments) {
-    const entry = perMic.get(row.mic.trim());
-    if (entry) entry.instruments += 1;
-  }
+  const markets = freshness.map((f) => ({
+    mic: f.mic.trim(),
+    instruments: f.instruments,
+    last_trade_date: f.last_trade_date,
+    stale_quotes: f.stale_quotes,
+  }));
 
-  const freshness = [...perMic.values()].sort((a, b) => a.mic.localeCompare(b.mic));
   const cutoff = isoDaysAgo(STALE_DAYS);
-  const behind = freshness.filter((f) => f.last_trade_date < cutoff);
+  const behind = markets.filter((f) => f.last_trade_date < cutoff);
   const failedJobs = [...latestPerJob.values()].filter((r) => r.status === "failed");
-  const stale = quotes.filter((q) => q.is_stale).length;
+  const stale = markets.reduce((n, f) => n + f.stale_quotes, 0);
+  const total = markets.reduce((n, f) => n + f.instruments, 0);
 
   const degraded = behind.length > 0 || failedJobs.length > 0;
 
@@ -64,11 +60,11 @@ async function health(env) {
     {
       status: degraded ? "degraded" : "ok",
       generated_at: new Date().toISOString(),
-      instruments: instruments.length,
+      instruments: total,
       stale_quotes: stale,
       markets_behind: behind.map((f) => f.mic),
       jobs: [...latestPerJob.values()].sort((a, b) => a.job.localeCompare(b.job)),
-      freshness,
+      freshness: markets,
     },
     { ttl: TTL.health },
   );

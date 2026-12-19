@@ -7,7 +7,7 @@
 import {
   CORS, TTL, badRequest, errorResponse, json, notFound, readDate, requireParam, withCache,
 } from "../../lib/http.js";
-import { inList, select } from "../../lib/supabase.js";
+import { MAX_ROWS, inList, select } from "../../lib/supabase.js";
 
 const ISO_4217 = /^[A-Z]{3}$/;
 
@@ -92,14 +92,17 @@ async function single(env, base, quote, on) {
   );
 }
 
+// 20 pages = 20,000 rows: more than the whole EUR history for two currencies.
+const MAX_PAGES = 20;
+
 async function series(env, base, quote, from, to) {
   const codes = [base, quote].filter((c) => c !== "EUR");
   const params = {
     select: "quote,rate_date,rate::text",
     base: "eq.EUR",
     quote: inList(codes),
-    order: "rate_date.asc",
-    limit: "5000",
+    order: "rate_date.asc,quote.asc",
+    limit: String(MAX_ROWS),
   };
   // Two bounds on one column need PostgREST's `and=` form: the parameter map holds one
   // value per key, so `rate_date=gte..` and `rate_date=lte..` cannot both be set.
@@ -108,7 +111,21 @@ async function series(env, base, quote, from, to) {
   if (to) bounds.push(`rate_date.lte.${to}`);
   if (bounds.length) params.and = `(${bounds.join(",")})`;
 
-  const rows = await select(env, "fx_daily", params);
+  // Frankfurter's EUR series starts 1999-01-04, so a full-history request is far past
+  // PostgREST's 1,000-row cap -- two currencies make it ~14,000 rows. Page explicitly
+  // rather than return two years and call it the series. Each page is one subrequest
+  // against a limit of 50; the cap below keeps that comfortable and is reported when hit.
+  const rows = [];
+  let truncated = false;
+  for (let page = 0; ; page += 1) {
+    if (page >= MAX_PAGES) {
+      truncated = true;
+      break;
+    }
+    const batch = await select(env, "fx_daily", { ...params, offset: String(page * MAX_ROWS) });
+    rows.push(...batch);
+    if (batch.length < MAX_ROWS) break;
+  }
 
   const byDate = new Map();
   for (const row of rows) {
@@ -126,7 +143,15 @@ async function series(env, base, quote, from, to) {
     if (baseRate && quoteRate) items.push({ date, rate: cross(baseRate, quoteRate) });
   }
 
-  return json({ base, quote, items }, { ttl: TTL.fx });
+  // `truncated` is only ever true if the page cap was reached, which the whole stored
+  // history cannot do. It is reported rather than hidden so a silent short series can
+  // never be mistaken for a complete one again.
+  return json(
+    truncated
+      ? { base, quote, items, truncated: true, truncated_after: items.at(-1)?.date ?? null }
+      : { base, quote, items },
+    { ttl: TTL.fx },
+  );
 }
 
 /** quote-per-EUR / base-per-EUR, at the 10 dp the schema stores. */
