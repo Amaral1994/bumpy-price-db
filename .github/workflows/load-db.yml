@@ -10,6 +10,10 @@ on:
         description: "Instrument cap (blank = whole universe)"
         type: string
         default: ""
+      slug:
+        description: "Specific slug(s), space-separated (overrides limit)"
+        type: string
+        default: ""
       skip_fx:
         description: "Skip the FX tables"
         type: boolean
@@ -45,8 +49,14 @@ jobs:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          # Via the environment, not interpolated: this step holds the DB and R2
+          # secrets, and $-brace expansion happens before the shell parses the line.
+          SLUGS: ${{ inputs.slug }}
         run: |
+          slugs=""
+          for s in $SLUGS; do slugs="$slugs --slug $s"; done
+          # shellcheck disable=SC2086
           python -m pricedb.loaddb \
-            --store r2 \
+            --store r2 $slugs \
             ${{ inputs.skip_fx && '--skip-fx' || '' }} \
             ${{ inputs.limit && format('--limit {0}', inputs.limit) || '' }}

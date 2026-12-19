@@ -130,10 +130,26 @@ Update "Using" as the system grows.
   correct. The seed's **`type` is wrong for these two**, which affects the `type` filter on
   `/v1/instruments` but no price. The risk stays latent: it returns the moment a real LSE
   ETF is added.
-- **Three symbols do not resolve at all:** `DL.BR`, `AD.BR` (Brussels) and `NDA.CO`
-  (Copenhagen) all fail with `YFTzMissingError: possibly delisted; no timezone found`.
-  These are mapping errors from the stale index tables, not dead companies — the same root
-  cause as the Nordic/Belgian shortfall in `seed/README.md`.
+- **`YFTzMissingError: possibly delisted` means three different things.** All three
+  failures of the first full run wore that one message. `NDA.CO` is Nordea, very much
+  alive: it lists in three countries and Yahoo disambiguates with a country suffix the
+  ticker does not carry (`NDA-DK.CO`). `DL.BR` is Delta Lloyd, acquired 2017 — OpenFIGI
+  answers *No identifier found* for its composite FIGI, which is the authoritative test.
+  `AD.BR` was the trap: the seed name reads "Delhaize Group", which merged away in 2016,
+  but OpenFIGI resolves `BBG00DGHM1G2` to **Koninklijke Ahold Delhaize N.V.** — FIGI, venue
+  and ticker all correct, because Ahold Delhaize really does trade on Euronext Brussels.
+  Yahoo simply has no Brussels feed. **Do not point it at `AD.AS`**: that is the Amsterdam
+  line, already seeded as `bbg000bbbbr6-xams`, and reusing it would store Amsterdam prices
+  under a Brussels slug — the `IHG.L` mistake made on purpose. Check the FIGI before
+  believing a seed `name`.
+- **A Yahoo symbol override must live in the generator, not the CSV.** `YAHOO_OVERRIDES`
+  in `universe/mics.py` is keyed by `(ticker, MIC)`; editing `universe.csv` alone means the
+  next `universe.build` silently reverts it.
+- **Backfill resume was a lie until 19 Dec 2026.** The skip set came from
+  `.cache/backfill_state.json`, which does not survive a GitHub runner, so every workflow
+  run restarted from scratch — the 1,648 run re-fetched the 1,100 already done. It now
+  derives from the **manifests** in R2 (written last, after every variant, so a
+  half-written instrument is retried). One LIST, same trick as `eod.backfilled_slugs`.
 - **`job_runs.notes` is `jsonb`, and a bare Python `str` does not bind to it.** `text` has
   no implicit cast to `jsonb` in an `UPDATE SET`, so the first job that actually had a
   failure to report would have failed *while reporting it*. It never fired because no job

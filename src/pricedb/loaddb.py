@@ -145,12 +145,13 @@ def run(
     store: ObjectStore,
     *,
     limit: int | None = None,
+    slugs: set[str] | None = None,
     skip_fx: bool = False,
     today: date | None = None,
 ) -> LoadSummary:
     summary = LoadSummary()
     cutoff = db.hot_cutoff(today)
-    universe = load_universe(limit=limit)
+    universe = load_universe(limit=limit, slugs=slugs)
 
     with conn.cursor() as cur:
         job_id = db.start_job(cur, "load_db", os.environ.get("GITHUB_RUN_URL"))
@@ -227,6 +228,8 @@ def main() -> int:
     ap.add_argument("--store", default=".data/r2",
                     help='filesystem path, or "r2" for the bucket in the environment')
     ap.add_argument("--limit", type=int, help="first N instruments of the universe")
+    ap.add_argument("--slug", action="append",
+                    help="load specific slugs only; a full reload is ~40 min")
     ap.add_argument("--skip-fx", action="store_true")
     args = ap.parse_args()
 
@@ -239,7 +242,9 @@ def main() -> int:
 
     store = make_store(args.store)
     with psycopg.connect(url) as conn:
-        summary = run(conn, store, limit=args.limit, skip_fx=args.skip_fx)
+        summary = run(conn, store, limit=args.limit,
+                      slugs=set(args.slug) if args.slug else None,
+                      skip_fx=args.skip_fx)
 
     skipped = sum(1 for r in summary.results if r.status == "skipped")
     print(
