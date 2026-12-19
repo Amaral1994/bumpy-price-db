@@ -188,6 +188,12 @@ Update "Using" as the system grows.
   location independently. **Budget accordingly: one TTL window can cost one origin read
   per colo, not one globally.** With `/v1/quotes` at 30 s that is the multiplier on
   Supabase's 5 GB egress, which is the binding limit.
+- **Verifying a history change through the API needs a fresh cache key.** `/v1/history`
+  holds 6 hours outside market hours, so a re-backfill appears to have done nothing: the
+  edge serves the body cached before it. Adding `?currency=native` makes a distinct
+  cache key and hits the origin. This cost two confused readings today — once after
+  deploying the endpoint, once after truncating the LSE series — both of which first
+  looked like the change had failed.
 - **GitHub cron is best-effort.** 10–30 min delays and outright skipped firings are routine —
   hence `*/30` during market hours, not hourly, for the ≤60 min freshness goal.
 - **`exchange_calendars` only ships about a year of future sessions** (4.13 ends
@@ -417,175 +423,26 @@ progresses and a schedule firing ahead of the backfill does nothing. Verified 18
       takes the unit from the source's own currency string and raises `unit_suspect` on
       disagreement. No corrections fired across the 50-instrument run, so the seeded XLON rows
       are correct — but see the LSE ETF gotcha before widening the universe.
-- [ ] **Decide whether to truncate pre-1999 LSE history. Scoped 19 Dec 2026, and it is
-      far narrower than it looked.** Measured over all 246 XLON instruments: 115 have
-      pre-1999 history, **267,712 pre-1999 rows**, and across them **282** day-over-day
-      moves >50% before 1999 against **25** from 1999 on. But only **15 of 115
-      instruments are affected at all**, and three of them — `COA` 125, `ULVR` 99,
-      `BA` 34 — account for **258 of the 282 (91%)**. So blanket truncation would discard
-      267,712 rows to fix 282 points in 15 instruments. Repair is no better: of ULVR's 99,
-      only 34 are isolated single-day spikes (COA 38 of 125, BA 11 of 34) — the rest come
-      in runs, and rule 6 forbids guessing a replacement. The live options are therefore
-      **truncate only the 15 affected**, or **expose a per-instrument "clean from" date**
-      and let the app default charts to it.
-- [x] **Load the backfill's `data_flags` into Postgres.** Done 18 Dec 2026; 21 flags loaded.
-      Correction: there is no `*.flags.ndjson` file — the rows live under `items[].flag_rows`
-      inside each `jobs/backfill/{stamp}.json` summary, which is what `loaddb.py` reads.
-      A reload clears an instrument's *unresolved* flags first, since `data_flags` has no
-      natural key; anything marked resolved survives.
-- [x] **Scale the backfill to the full universe.** Done 19 Dec 2026: 1,646/1,646.
-- [x] **European venues lag by a session — root-caused 19 Dec 2026.** It is a
-      publication delay, and the mechanism is now exact: Yahoo emits the session's row
-      with `Open` and `Volume` but a **NaN close**, which rule 6 correctly drops (see
-      gotchas). Not a code defect. The real defect was that nothing *reported* it —
-      fixed by retrying short series, not just empty ones, and by
-      `symbols_behind_venue_close` in the run summary. The 12:00 UTC catch-up and the
-      5-day window do the recovering.
-      **`/v1/health` undercounted it badly: 773 of 1,646 instruments were a session
-      behind, not the ~320 in six venues that the summary showed.** XETR read "18 Dec"
-      on the strength of 13 instruments out of 342 — see the `market_freshness` item
-      below. Verify a catch-up by paging `/v1/instruments?exchange=` per venue, never
-      by the health summary, until that view is fixed.
-- [x] **Fifteen rows carried the wrong security's FIGI — fixed 19 Dec 2026.** The
-      "two mistyped XLON rows" item was wrong about what was broken: `type: etf` was
-      *correct* for the FIGI stored against `EWG` and `SHC`; the **identity** was wrong.
-      A full audit of all 1,646 rows found 15, in three classes.
+- [x] **Pre-1999 LSE history — settled 19 Dec 2026, option (c): truncate only the
+      affected instruments.** Blanket truncation was rejected on measurement: 115 XLON
+      instruments carry pre-1999 history totalling **267,712 rows**, but only 15 were
+      affected and `COA`/`ULVR`/`BA` held **91% of all 282 bad points**. Cutting
+      everything would have destroyed a quarter of a million good rows to fix 282.
 
-      **Wrong company (11):** `ADM`→Archer-Daniels-Midland, `ALFA`→Alfa Laval,
-      `ASC`→ABG Sundal Collier, `ATG`→ATM Grupa, **`BA`→Boeing**, `EWG`→iShares MSCI
-      Germany, `FSG`→Fabryka Sprzetu, `GEN`→Genmab, `ROSE`→Rose Petroleum,
-      `SHC`→Amundi CAC 40 −1x, `TRN`→Terna. **Wrong venue line, same company (3):**
-      `CVSG`, `FRES`, `PPH` held the XL/E1 multilateral composite, not the LN listing.
-      **Superseded entity (1):** `SYY` held SYSCO CORP where the live entity is SYSCO
-      HOLDINGS CORP.
+      Three findings narrowed it further. Three instruments had bad points *after* 1999
+      (ULVR to 1999-05-04), so a flat 1999 floor would not have worked. **`adj_close`
+      jumps identically to `close` at every bad point**, which is the test separating
+      corruption from a split — a real split leaves the adjusted series continuous — and
+      no split was found. And only *extreme* (>2.5× or <0.4×) or *reversing* moves are
+      corruption; a moderate one-way move that holds is plausible price action, so
+      `BTRW`, `GDWN` and `PAG` were dropped from the list entirely (truncating BTRW would
+      have cost 3,570 rows to erase one 1.86× move).
 
-      Prices were always right, so nothing the app rendered was wrong. The exposure was
-      rule 4's whole purpose: a licensed provider keyed on FIGI would have fetched
-      Boeing's prices for a slug the app labels BAE Systems.
-
-      Remediated end to end: generator fixed, seed corrected, 15 new slugs backfilled
-      (68,170 rows, 4.2 MB), hot slice loaded, old rows deleted by `0008`, 105 orphaned
-      R2 objects retired. R2 is back to 1,646 slugs = the universe. **`UTG` was a false
-      positive of the first audit** and is untouched — see the name-scoring gotcha.
-- [ ] **Decide whether to truncate pre-1999 LSE history.** Yahoo's 1990s LSE data mixes scales
-      (see gotchas). Currently flagged and kept, per rule 6.
-- [x] **Load the backfill's `data_flags` into Postgres.** Done 18 Dec 2026; 21 flags loaded.
-      Correction: there is no `*.flags.ndjson` file — the rows live under `items[].flag_rows`
-      inside each `jobs/backfill/{stamp}.json` summary, which is what `loaddb.py` reads.
-      A reload clears an instrument's *unresolved* flags first, since `data_flags` has no
-      natural key; anything marked resolved survives.
-- [x] **Scale the backfill to the full universe.** Done 19 Dec 2026: 1,646/1,646.
-- [x] **European venues lag by a session — root-caused 19 Dec 2026.** It is a
-      publication delay, and the mechanism is now exact: Yahoo emits the session's row
-      with `Open` and `Volume` but a **NaN close**, which rule 6 correctly drops (see
-      gotchas). Not a code defect. The real defect was that nothing *reported* it —
-      fixed by retrying short series, not just empty ones, and by
-      `symbols_behind_venue_close` in the run summary. The 12:00 UTC catch-up and the
-      5-day window do the recovering.
-      **`/v1/health` undercounted it badly: 773 of 1,646 instruments were a session
-      behind, not the ~320 in six venues that the summary showed.** XETR read "18 Dec"
-      on the strength of 13 instruments out of 342 — see the `market_freshness` item
-      below. Verify a catch-up by paging `/v1/instruments?exchange=` per venue, never
-      by the health summary, until that view is fixed.
-- [ ] **Eleven XLON rows carry another company's FIGI.** The "two mistyped XLON rows"
-      item was wrong about what was broken. `type: etf` is *correct* for the FIGI stored
-      against `EWG` and `SHC` — the FIGI really is an ETF's. The **identity** is wrong,
-      and a full audit of all 1,646 rows on 19 Dec 2026 found 11 such rows, every one on
-      XLON. Nine were invisible because their `type` happened to be right:
-
-      | symbol | seed name | the stored FIGI actually names |
-      |---|---|---|
-      | ADM | Admiral Group | Archer-Daniels-Midland |
-      | ALFA | Alfa Financial Software | Alfa Laval AB |
-      | ASC | ASOS | ABG Sundal Collier |
-      | ATG | Auction Technology Group | ATM Grupa SA |
-      | EWG | Eurowag | iShares MSCI Germany ETF |
-      | FSG | Foresight Group | Fabryka Sprzetu i Narzedzi |
-      | GEN | Genuit Group | Genmab A/S |
-      | ROSE | Rosebank Industries | Rose Petroleum |
-      | SHC | Shaftesbury Capital | Amundi CAC 40 Daily -1x Inverse |
-      | TRN | Trainline | Terna SpA |
-      | UTG | Unite Group | (FIGI resolves to nothing) |
-
-      **The prices are right**; Yahoo's `ADM.L` is Admiral. So nothing the app renders
-      today is wrong. The danger is rule 4's whole purpose: swapping in a licensed
-      provider keyed on FIGI would fetch **Archer-Daniels-Midland's** prices for a slug
-      the app shows as Admiral Group. `share_class_figi` also links these 11 to the
-      wrong company's cross-listings.
-
-      Generator fixed (`figi.pick`); the seeded rows are not. Correcting them means new
-      slugs — `slug` is immutable (rule 4) — so: re-seed the 11, back-fill the new slugs
-      (~1 min for 11), `loaddb`, deactivate the old rows, delete the 11 old R2 prefixes.
-      No slug collisions; the full list with corrected FIGIs is `seed/wrong_identity.csv`.
-      **Cheapest now**: 11 rows and ~4 MB today, against a silent wrong-security swap later.
-- [x] **Keep precomputing the currency variants — decided 19 Dec 2026.** Revisit only if
-      storage becomes binding, and it is nowhere near: measured per-asset cost is
-      **65.5 bytes/row across all variants**, 0.427 MB per stock and 0.194 MB per ETF
-      (ETFs are young — median 12.3y history against 27.1y for stocks). Dropping to
-      native-only would reclaim ~395 MB of 610 MB, i.e. 4 points of a 10 GB allowance.
-      Measured why it cannot move to the edge instead: converting Apple's 11,598 rows
-      costs **36 ms** against a hard 10 ms CPU budget (gunzip 1.7, parse 2.8, the
-      arithmetic itself 0.5, re-serialise 6.8, **re-gzip 24.8**) — on a laptop with
-      native zlib, so that is a floor, not an estimate. Touching the bytes is what
-      costs; the conversion is free. Converting on the *client* is the viable form if
-      it is ever wanted, at the price of re-implementing rule 7 and the 1999 FX
-      truncation in every consumer. **Storage is the fifth constraint, not the first**
-      — ceilings are EOD wall-clock ~3,600 instruments, Postgres hot slice ~6,700,
-      R2 Class A ~11,900, R2 storage ~24,000 (stocks) to ~51,000 (ETFs).
-- [x] **Parallelise the EOD R2 writes.** Done 19 Dec 2026. The writes, not the fetch,
-      were the ceiling on universe size: fetching all 1,646 symbols took **104 seconds**
-      while the other **119 minutes** went on ~6,600 serial PUTs at ~1.1 s each — nothing
-      was working hard, every second was spent waiting on a socket. **Measured at
-      concurrency 16 on a 100-instrument run: 0.374 s per instrument against 4.34 s
-      serial, an 11.6× speedup**, which puts a full EOD step at ~11.5 min instead of 121.
-      Total run ~65 min, so the wall-clock ceiling moves from ~3,600 instruments to
-      **~9,050 — past the Postgres hot slice at ~6,745, which is now the binding limit**.
-      Parallel *per instrument*, never per object: `update_one` writes the manifest last,
-      so an interrupted instrument has no manifest and is retried, and splitting one
-      instrument's writes across workers would break that. Results are indexed back into
-      their input slot because `as_completed` yields out of order. `botocore`'s connection
-      pool defaults to **10**, so 16 workers would have serialised on the pool and logged
-      `Connection pool is full` instead of going faster — `MAX_POOL_CONNECTIONS = 64`.
-      `--concurrency 1` restores serial behaviour.
-- [x] **EOD must not write a bar for a session that is still open.** Done 19 Dec 2026, and
-      a second pass now runs `0 12 * * 2-6` alongside the 23:00 primary. `end = date.today()`,
-      so the window includes today. Safe for the 23:00 UTC firing with every covered market
-      closed, but it blocks running EOD more than once a day: a midday pass would store
-      Europe's partial in-progress bar as that day's close, self-correcting only on the
-      evening run. The timing cannot be threaded — European closes landed after 07:28 UTC
-      while European markets open at 08:00 — so the fix belongs in the window, not the
-      cron. `venue_is_open` in `intraday.py` already does the test. With that guard EOD
-      becomes safe to run at any hour, which is what makes the **second daily run** (the
-      real remedy for Yahoo publishing European closes late) correct rather than merely
-      tolerable. **Undecided means still open here, the opposite of
-      `intraday.venue_is_open`** — there a wrong "closed" freezes an instrument forever,
-      here it stores a provisional price, while a wrong "open" only defers the bar to the
-      next run where it is yesterday and lands anyway. A test states the polarity so it
-      does not get "fixed" to match intraday.
-- [ ] **Crypto needs its own identity scheme before any row is fetched.** Verified at
-      OpenFIGI 19 Dec: `BTC-USD` returns **27 FIGIs**, one per crypto venue, ids beginning
-      `KKG` not `BBG`, **`compositeFIGI` null on every one**, and venue codes (`CBSE`,
-      `KRKN`, `GMNI`) that are proprietary, not ISO MICs. So rule 4's `(compositeFIGI, MIC)`
-      breaks on both halves, and `slug` is immutable, so it cannot be retrofitted. The
-      bare tickers are a trap: `BTC` resolves to **BTC Health Ltd** (Australian equity)
-      and `ETH` to **Eurotech SpA** — the `yfinance.isin` failure mode again. Yahoo's
-      `BTC-USD` is a synthetic aggregate matching none of the 27, so storing it under a
-      venue-specific identity would be the `IHG.L` mistake made structurally.
-- [ ] **`market_freshness` reports the freshest instrument per venue, not the stalest.**
-      The view uses `max(i.last_date)`, so one current instrument makes a whole venue read
-      current — XETR showed 18 Dec with 329 of 342 at 17 Dec. **This is the second time
-      `/v1/health` has been blind in the one endpoint built to detect staleness**: 0006
-      added the view to fix PostgREST's silent 1,000-row cap and introduced this instead.
-      It wants `min(last_date)` plus a count of how many are behind, not a max.
-- [ ] **`/v1/history` and `/v1/quotes` disagree about symbols, and about currency.**
-      `/v1/quotes?symbols=ULVR.L` resolves (P5 taught it to fall back to `yahoo_symbol`
-      for the `BMW.DE` case) but `/v1/history/ULVR.L` 404s, because it resolves through
-      `splitSymbol`, which only recognises a 4-letter MIC suffix. An app that gets a
-      working quote for a symbol then 404s on its chart. Separately,
-      `/v1/history/AAPL?currency=USD` 404s with *"has no USD series. Available: EOD, GBP,
-      native"* — correct, since a USD-native instrument stores no duplicate USD file, but
-      "give me Apple in dollars" is the most natural request in the system. A request for
-      the native currency should serve the native file.
+      Result: `HISTORY_FLOOR` in `backfill.py`, 12 instruments, **14,304 rows removed of
+      9.77M (0.15%)**. Verified live — 9 of 12 now show zero >50% moves, and COA, HILS
+      and KGF keep exactly the one moderate move each that was deliberately retained and
+      flagged under rule 6. `check_floors` fails the backfill if a key names a slug the
+      universe no longer has.
 - [ ] **`/v1/instruments` silently ignores `offset`.** It pages by `next_cursor`, but an
       `offset` parameter is accepted and discarded, so `?exchange=XLON&limit=200&offset=200`
       returns the *same* 200 rows as offset 0 — and a caller that trusts it reads 400
