@@ -252,6 +252,30 @@ Update "Using" as the system grows.
   signal — `figi.pick` scores the candidate's name against the constituent-list name —
   and resolve to **nothing** rather than to a guess, because `slug` is immutable.
   A single candidate needs no discriminator; a choice always does.
+- **A bare ticker can resolve confidently to a foreign company.** `BA` is BAE Systems
+  on the LSE, whose real ticker is `BA.` — and Bloomberg writes that trailing dot as a
+  **slash**, `BA/`. Queried bare, `BA` returns no London line at all, only Boeing's
+  XL/E1/EU rows, so the seed stored **Boeing's FIGI** under a slug claiming BAE Systems
+  while Yahoo's `BA.L` served genuine BAE prices in GBp. This is the worst shape the
+  problem takes: it does not fail, it succeeds wrongly. `figi.resolve` retries the dotted
+  form for any venue whose only exchCode is `LN`. Only one row in this universe was
+  affected, but the risk returns with every LSE name added.
+- **Name similarity is the wrong discriminator between listings of one company.** A first
+  attempt at fixing the above scored candidate names against the constituent-list name:
+  it worked on `EWG` and `SHC`, where the rival is a differently-named security, and
+  failed everywhere else. `ULVR` returns four rows all named `UNILEVER PLC`, so the name
+  separates nothing and the row was *refused*. Worse, it preferred `UNITE GROUP PLC`
+  (a multilateral line) over `UNITE GROUP PLC/THE` (the real London listing) on a suffix,
+  which **libelled `UTG` as wrong when its stored FIGI was correct** — an audit that
+  over-reports. Filter to the venue's exchCode first; let the name break only a tie
+  between genuinely distinct listings that remain. A test pins `ULVR` and `UTG`.
+- **`instruments` is unique on `(symbol, mic)`, and the constraint ignores `is_active`.**
+  So a corrected identity cannot be loaded alongside the row it replaces, and
+  *deactivating* the old row — 0005's approach for dead listings — does not clear the
+  way either. Correcting an identity means `delete`, which cascades to every dependent
+  table and is why the hot slice must be reloaded from R2 afterwards. The load fails with
+  `UniqueViolation` if the order is wrong, which is a safe failure but an easy one to
+  misread as a bug in the writer.
 - **`yfinance.isin` is poison — never use it.** Measured 5 Dec 2026: 27% coverage, and three of
   four non-US "hits" were check-digit-*valid* ISINs for unrelated securities (ASML.AS → an
   Argentine ISIN, LVMH and ING → Canadian ones, ENI.MI → malformed). It is a fuzzy Yahoo symbol
@@ -309,6 +333,7 @@ Each phase must end with a working, testable result.
 | P4 intraday | ✅ done | 2026-12-18 | `get_intraday_bars`/`get_quotes` on the Yahoo adapter; `intraday.py` writes `intraday_bars` (5d, Postgres only) and refreshes `latest_quote`. Market-hours gating via `exchange_calendars`, GBp normalised before storage, 5-day prune in the job. `intraday.yml` on `*/30 8-21 * * 1-5`. **Live run: 49/50 instruments, 692 bars, 49 quotes.** 172 tests. |
 | P5 read API | ✅ done | 2026-12-19 | Cache smoke test **passed** on `pages.dev`. Six endpoints live at `bumpy-price-api.pages.dev`: history (gzip passthrough), quotes, instruments, intraday, fx, health. `docs/API.md` + CI on both suites. Verified live: cache MISS→HIT, 304 on ETag, 400/404 error paths, 11,598-row history stream decoding across the full/recent boundary. 172 Python + 11 edge tests. |
 | P6 monitoring & docs | ✅ done | 2026-12-19 | `housekeeping.py` (nightly metadata backup to `backups/{date}/` + prune of `job_runs`/`intraday_bars`/old run summaries) and `monitor.yml` (polls `/v1/health` twice daily, opens one deduplicated issue). Failure reporting is a step **inside** each scheduled job, not a `workflow_run` listener (rule 2). README rewritten for a non-expert. **Live run: backed up 4 tables, 4.9 KB.** 184 tests. |
+| P7 correctness pass | ✅ done | 2026-12-19 | Six open items closed. EOD retries *short* series, not only empty ones, and reports `symbols_behind_venue_close`. `market_freshness` reports the stalest instrument + `instruments_behind` (0007). `/v1/history` accepts provider symbols and serves native for a native-currency request. Unchanged R2 PUTs skipped (deterministic gzip), `limit` reaches the load step. **15 wrong-security FIGIs found and remediated** (0008) — see below. 237 Python + 21 edge tests. |
 
 ### Full universe loaded (19 Dec 2026)
 
@@ -392,6 +417,47 @@ progresses and a schedule firing ahead of the backfill does nothing. Verified 18
       takes the unit from the source's own currency string and raises `unit_suspect` on
       disagreement. No corrections fired across the 50-instrument run, so the seeded XLON rows
       are correct — but see the LSE ETF gotcha before widening the universe.
+- [ ] **Decide whether to truncate pre-1999 LSE history.** Yahoo's 1990s LSE data mixes scales
+      (see gotchas). Currently flagged and kept, per rule 6.
+- [x] **Load the backfill's `data_flags` into Postgres.** Done 18 Dec 2026; 21 flags loaded.
+      Correction: there is no `*.flags.ndjson` file — the rows live under `items[].flag_rows`
+      inside each `jobs/backfill/{stamp}.json` summary, which is what `loaddb.py` reads.
+      A reload clears an instrument's *unresolved* flags first, since `data_flags` has no
+      natural key; anything marked resolved survives.
+- [x] **Scale the backfill to the full universe.** Done 19 Dec 2026: 1,646/1,646.
+- [x] **European venues lag by a session — root-caused 19 Dec 2026.** It is a
+      publication delay, and the mechanism is now exact: Yahoo emits the session's row
+      with `Open` and `Volume` but a **NaN close**, which rule 6 correctly drops (see
+      gotchas). Not a code defect. The real defect was that nothing *reported* it —
+      fixed by retrying short series, not just empty ones, and by
+      `symbols_behind_venue_close` in the run summary. The 12:00 UTC catch-up and the
+      5-day window do the recovering.
+      **`/v1/health` undercounted it badly: 773 of 1,646 instruments were a session
+      behind, not the ~320 in six venues that the summary showed.** XETR read "18 Dec"
+      on the strength of 13 instruments out of 342 — see the `market_freshness` item
+      below. Verify a catch-up by paging `/v1/instruments?exchange=` per venue, never
+      by the health summary, until that view is fixed.
+- [x] **Fifteen rows carried the wrong security's FIGI — fixed 19 Dec 2026.** The
+      "two mistyped XLON rows" item was wrong about what was broken: `type: etf` was
+      *correct* for the FIGI stored against `EWG` and `SHC`; the **identity** was wrong.
+      A full audit of all 1,646 rows found 15, in three classes.
+
+      **Wrong company (11):** `ADM`→Archer-Daniels-Midland, `ALFA`→Alfa Laval,
+      `ASC`→ABG Sundal Collier, `ATG`→ATM Grupa, **`BA`→Boeing**, `EWG`→iShares MSCI
+      Germany, `FSG`→Fabryka Sprzetu, `GEN`→Genmab, `ROSE`→Rose Petroleum,
+      `SHC`→Amundi CAC 40 −1x, `TRN`→Terna. **Wrong venue line, same company (3):**
+      `CVSG`, `FRES`, `PPH` held the XL/E1 multilateral composite, not the LN listing.
+      **Superseded entity (1):** `SYY` held SYSCO CORP where the live entity is SYSCO
+      HOLDINGS CORP.
+
+      Prices were always right, so nothing the app rendered was wrong. The exposure was
+      rule 4's whole purpose: a licensed provider keyed on FIGI would have fetched
+      Boeing's prices for a slug the app labels BAE Systems.
+
+      Remediated end to end: generator fixed, seed corrected, 15 new slugs backfilled
+      (68,170 rows, 4.2 MB), hot slice loaded, old rows deleted by `0008`, 105 orphaned
+      R2 objects retired. R2 is back to 1,646 slugs = the universe. **`UTG` was a false
+      positive of the first audit** and is untouched — see the name-scoring gotcha.
 - [ ] **Decide whether to truncate pre-1999 LSE history.** Yahoo's 1990s LSE data mixes scales
       (see gotchas). Currently flagged and kept, per rule 6.
 - [x] **Load the backfill's `data_flags` into Postgres.** Done 18 Dec 2026; 21 flags loaded.
