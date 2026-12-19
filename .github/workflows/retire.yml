@@ -1,0 +1,52 @@
+name: Retire orphaned history
+
+# Deletes R2 history for slugs the universe no longer contains. Manual, dry-run by
+# default, and the set is *derived* -- (slugs with history in R2) minus (slugs in the
+# seed) -- so there is no slug list to mistype and no way to aim it at `jobs/` or
+# `backups/`.
+#
+# Normally this finds nothing: a slug is an immutable R2 path (rule 4). It exists because
+# 15 seeded rows were keyed on the wrong security -- `BA` on XLON held Boeing's FIGI while
+# Yahoo's `BA.L` served genuine BAE Systems prices -- and correcting an identity means
+# retiring a slug, which leaves its history behind as an orphan.
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: "Actually delete (unchecked = list only)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: retire
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  retire:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: Retire
+        env:
+          PYTHONPATH: src
+          PYTHONUNBUFFERED: "1"
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: |
+          python -m pricedb.retire \
+            --store r2 \
+            ${{ inputs.apply && '--apply' || '' }}
