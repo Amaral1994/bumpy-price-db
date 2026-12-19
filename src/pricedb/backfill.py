@@ -25,6 +25,7 @@ from pathlib import Path
 
 from .fx import RateTable, convert_series
 from .history import NATIVE, VariantSummary, key_manifest, write_manifest, write_variant
+from .models import DailyBar
 from .normalise import is_fatal, normalise_bar, validate_series
 from .sources.base import SourceError, TemporarySourceError
 from .sources.frankfurter import FrankfurterFx
@@ -90,6 +91,67 @@ def build_rate_table(currencies: set[str]) -> RateTable:
     return RateTable(rates)
 
 
+# Earliest trustworthy trade date, per instrument. Below this the source's series is not
+# merely noisy but on the wrong scale, so the rows are dropped at write time rather than
+# stored and flagged.
+#
+# **This is a product decision, not validation.** Rule 6 says never overwrite good data
+# and flag a >50% move for review instead of guessing -- and that is still what happens
+# everywhere else. These twelve are the cases where review happened and concluded the
+# rows are not data. Measured 19 Dec 2026 across all 246 XLON instruments:
+#
+#   * 115 carry pre-1999 history, 267,712 rows between them, with 282 day-over-day moves
+#     >50% before 1999 against 25 after. Only 15 instruments were affected at all, and
+#     COA, ULVR and BA held 91% of every bad point -- so blanket truncation of pre-1999
+#     LSE history would have discarded a quarter of a million good rows to fix 282.
+#   * The breakage is a *scale* error, not a price: ULVR oscillates ~52x between adjacent
+#     days, including a print on 1990-01-01, a UK bank holiday when the LSE was shut.
+#   * **`adj_close` jumps identically to `close` at every one of these points.** A real
+#     split moves the raw close and leaves the adjusted series continuous, so that test
+#     is what separates a corporate action from corruption -- and no split was found.
+#   * Only moves that are extreme (>2.5x or <0.4x) or that reverse within three sessions
+#     are treated as corruption. A moderate one-way move that holds is plausible price
+#     action, which is why `BTRW`, `GDWN` and `PAG` get no floor despite appearing in the
+#     first count, and why COA 2000-09-08, HILS 1992-02-25 and KGF 1995-03-29 survive --
+#     flagged under rule 6, as intended.
+#
+# Total cost: 14,304 rows of 9.77M (0.15%). Keyed by slug, which is immutable (rule 4);
+# `check_floors` asserts every key still exists so a stale entry fails loudly instead of
+# quietly doing nothing -- the mistake YAHOO_OVERRIDES in the CSV would have made.
+HISTORY_FLOOR: dict[str, date] = {
+    "bbg000c0m876-xlon": date(1999, 5, 5),   # ULVR  104 bad points, drops 2,828 rows
+    "bbg000bf7w87-xlon": date(1998, 7, 30),   # SVS     1 bad points, drops 2,616 rows
+    "bbg000bd7jf3-xlon": date(1998, 6, 4),   # COA   112 bad points, drops 2,589 rows
+    "bbg000bd5t18-xlon": date(1998, 5, 6),   # BA     34 bad points, drops 2,568 rows
+    "bbg000bdblh1-xlon": date(1995, 3, 31),   # VSVS    3 bad points, drops 1,760 rows
+    "bbg000bdlkz2-xlon": date(1990, 1, 3),   # HILS    2 bad points, drops 393 rows
+    "bbg000bf1h40-xlon": date(1990, 1, 3),   # SGRO    1 bad points, drops 393 rows
+    "bbg000bkh1g4-xlon": date(1990, 1, 3),   # KGF     1 bad points, drops 393 rows
+    "bbg000bs6936-xlon": date(1989, 6, 20),   # DGE     1 bad points, drops 295 rows
+    "bbg0149n4yb9-xlon": date(1997, 7, 2),   # SHEL    1 bad points, drops 219 rows
+    "bbg000bf33f7-xlon": date(1989, 1, 27),   # TATE    1 bad points, drops 150 rows
+    "bbg000bzt267-xlon": date(1990, 4, 28),   # PNN     3 bad points, drops 100 rows
+}
+
+
+def check_floors(rows: list[dict[str, str]]) -> None:
+    """Fail if a floor names a slug the universe no longer has."""
+    unknown = set(HISTORY_FLOOR) - {r["slug"] for r in rows}
+    if unknown:
+        raise SystemExit(
+            f"HISTORY_FLOOR names {len(unknown)} slug(s) not in the universe: "
+            + ", ".join(sorted(unknown))
+        )
+
+
+def apply_floor(slug: str, bars: list[DailyBar]) -> tuple[list[DailyBar], int]:
+    """Drop bars before this instrument's floor. Returns (kept, dropped)."""
+    floor = HISTORY_FLOOR.get(slug)
+    if not floor:
+        return bars, 0
+    kept = [b for b in bars if b.trade_date >= floor]
+    return kept, len(bars) - len(kept)
+
 def backfill_one(
     row: dict[str, str], source: YahooSource, table: RateTable, store: ObjectStore,
     *, boundary: int,
@@ -100,6 +162,14 @@ def backfill_one(
     bars = source.get_daily_history(symbol)
     if not bars:
         raise SourceError("empty history")
+
+    bars, truncated = apply_floor(slug, bars)
+    if truncated:
+        # Recorded, not silent: a shorter series than the source offers is a decision
+        # someone has to be able to find again.
+        res.flags.append(f"pre_floor_truncated:{truncated}")
+    if not bars:
+        raise SourceError("history entirely before the trust floor")
 
     # --- rule 7: the source describes its own numbers; the seed is only a default ---
     seed_currency = row["currency"].upper()
@@ -206,6 +276,9 @@ def run(
     pace: float, boundary: int | None = None,
 ) -> list[ItemResult]:
     rows = load_universe(limit=limit, slugs=slugs)
+    # Checked against the whole universe, not the filtered rows: a --slug run must still
+    # notice a floor whose instrument has gone.
+    check_floors(load_universe())
     if not rows:
         print("nothing to do")
         return []
