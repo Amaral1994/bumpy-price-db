@@ -112,14 +112,30 @@ Served as **gzipped NDJSON**, one bar per line, streamed from R2 without decompr
 Clients should send `Accept-Encoding: gzip` and let the HTTP layer handle it.
 
 ```
-{"d":"2026-12-17","o":"247.1","h":"249.0","l":"246.2","c":"248.3","a":"248.3","v":41203100}
-{"d":"2026-12-18","o":"248.5","h":"252.0","l":"248.1","c":"251.7","a":"251.7","v":38112400}
+["2026-12-17",247.1,249.0,246.2,248.3,248.3,41203100]
+["2026-12-18",248.5,252.0,248.1,251.7,251.7,38112400]
 ```
 
-Field names are one character because this is the largest payload the API serves:
-`d` date, `o` open, `h` high, `l` low, `c` close, `a` adjusted close, `v` volume.
-Prices are decimal **strings**, never floats — parsing them as IEEE doubles loses cents.
-`o`, `h`, `l`, `a` and `v` may be `null`; `d` and `c` never are.
+One **positional array** per line, not an object — this is by far the largest payload the
+API serves, and field names repeated across 11,000 lines are pure overhead. The order is
+fixed and will not change within `/v1`:
+
+| 0 | 1 | 2 | 3 | 4 | 5 | 6 |
+|---|---|---|---|---|---|---|
+| date | open | high | low | close | adj_close | volume |
+
+Elements 1–3, 5 and 6 may be `null`; the date and close never are.
+
+**Parse the numbers as decimals, not as doubles.** They are written as exact decimal
+literals, so the bytes are precise — but `JSON.parse` and friends hand you IEEE doubles,
+and `0.128348` does not survive that exactly. Python: `json.loads(line,
+parse_float=Decimal)`. JavaScript: read the raw text, or accept that cents drift on
+long-running sums.
+
+> This differs from the JSON endpoints, which return prices as decimal **strings**.
+> History is bytes streamed straight from storage and is never re-serialised at the edge
+> (that is what keeps it inside 10 ms of CPU), so its format is whatever was written —
+> and it was written as arrays.
 
 Response headers carry the range metadata:
 

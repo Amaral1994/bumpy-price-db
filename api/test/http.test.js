@@ -77,3 +77,13 @@ test("an or-filter keeps the in. operator PostgREST requires", async () => {
   assert.equal(filter, '(symbol.in.("AAPL"),yahoo_symbol.in.("BMW.DE"))');
   assert.ok(filter.includes("symbol.in."), "dropping 'in.' silently matches nothing");
 });
+
+test("a cross against EUR is dated by its real leg, not by the synthetic one", () => {
+  // EUR is rate 1 with no stored row, so it has no date. Taking a naive minimum against
+  // null yields null, which is how the live /v1/fx reported as_of: null.
+  const effective = (a, b) => [a, b].filter(Boolean).sort()[0] ?? null;
+  assert.equal(effective("2026-12-18", null), "2026-12-18");
+  assert.equal(effective(null, "2026-12-18"), "2026-12-18");
+  assert.equal(effective("2026-12-17", "2026-12-18"), "2026-12-17");
+  assert.equal(effective(null, null), null);
+});

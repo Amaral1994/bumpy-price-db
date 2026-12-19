@@ -74,9 +74,11 @@ async function single(env, base, quote, on) {
   }
 
   // The effective date is the older of the two legs: a cross is only as current as its
-  // least recent side, and claiming otherwise would overstate freshness.
-  const asOf =
-    baseLeg.rate_date < quoteLeg.rate_date ? baseLeg.rate_date : quoteLeg.rate_date;
+  // least recent side, and claiming otherwise would overstate freshness. The EUR leg is
+  // synthetic (rate 1, no row) and carries no date, so it must be excluded rather than
+  // compared -- `"2026-12-18" < null` is false, which silently produced as_of: null.
+  const dates = [baseLeg.rate_date, quoteLeg.rate_date].filter(Boolean).sort();
+  const asOf = dates[0] ?? null;
 
   return json(
     {
