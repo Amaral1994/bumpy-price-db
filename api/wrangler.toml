@@ -1,0 +1,13 @@
+name = "bumpy-price-api"
+pages_build_output_dir = "public"
+compatibility_date = "2026-12-01"
+
+# The bucket is never public: r2.dev is rate-limited, documented as development-only and
+# gets no Cloudflare caching. History reaches the client only through this binding.
+[[r2_buckets]]
+binding = "HISTORY"
+bucket_name = "bumpy-prices"
+
+# SUPABASE_URL and SUPABASE_ANON_KEY are set as Pages secrets, not here -- this file is
+# public. The anon key is the only one that may ever reach the edge: RLS restricts it to
+# SELECT, and service_role bypasses RLS entirely.

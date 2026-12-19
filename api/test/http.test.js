@@ -1,0 +1,65 @@
+// Pure-logic tests for the edge helpers. These run under plain `node --test` -- no
+// workerd, no network -- so they stay fast enough to run on every change.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import {
+  ApiError, TTL, cacheKey, readCurrency, readDate, readLimit,
+} from "../lib/http.js";
+import { splitSymbol } from "../lib/instruments.js";
+
+const u = (qs) => new URL(`https://example.test/v1/thing${qs}`);
+
+test("cache key ignores scheme and host so a custom domain keeps the cache", () => {
+  const a = cacheKey("https://bumpy.pages.dev/v1/quotes?symbols=AAPL");
+  const b = cacheKey("https://api.example.com/v1/quotes?symbols=AAPL");
+  assert.equal(a.url, b.url);
+});
+
+test("cache key sorts the query so parameter order is not two entries", () => {
+  assert.equal(
+    cacheKey("https://h/v1/x?b=2&a=1").url,
+    cacheKey("https://h/v1/x?a=1&b=2").url,
+  );
+});
+
+test("cache key still separates genuinely different requests", () => {
+  assert.notEqual(
+    cacheKey("https://h/v1/x?currency=EUR").url,
+    cacheKey("https://h/v1/x?currency=USD").url,
+  );
+});
+
+test("currency defaults to native and rejects anything unsupported", () => {
+  assert.equal(readCurrency(u("")), "native");
+  assert.equal(readCurrency(u("?currency=eur")), "EUR");
+  assert.throws(() => readCurrency(u("?currency=JPY")), ApiError);
+});
+
+test("limit is bounded, and a non-integer is a 400 rather than a silent default", () => {
+  assert.equal(readLimit(u("")), 50);
+  assert.equal(readLimit(u("?limit=200")), 200);
+  for (const bad of ["0", "201", "abc", "1.5", "-5"]) {
+    assert.throws(() => readLimit(u(`?limit=${bad}`)), ApiError, `limit=${bad}`);
+  }
+});
+
+test("dates must be ISO", () => {
+  assert.equal(readDate(u("?from=2026-01-02"), "from"), "2026-01-02");
+  assert.equal(readDate(u(""), "from"), null);
+  assert.throws(() => readDate(u("?from=01/02/2026"), "from"), ApiError);
+});
+
+test("a four-letter suffix is a MIC; a share-class dash is not", () => {
+  assert.deepEqual(splitSymbol("VOD.XLON"), ["VOD", "XLON"]);
+  assert.deepEqual(splitSymbol("BRK-B"), ["BRK-B", null]);
+  // '.DE' is a Yahoo suffix, not a MIC: it must not be mistaken for one.
+  assert.deepEqual(splitSymbol("BMW.DE"), ["BMW.DE", null]);
+});
+
+test("quotes TTL is shorter than the intraday cadence", () => {
+  assert.ok(TTL.quotes < 30 * 60);
+  assert.ok(TTL.history > TTL.quotes);
+  assert.ok(TTL.historyClosed > TTL.history);
+});
