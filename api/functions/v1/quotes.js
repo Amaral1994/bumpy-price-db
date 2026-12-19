@@ -44,9 +44,14 @@ async function quotes(env, symbols, currency) {
   const bare = symbols.map((s) => splitSymbol(s)[0]);
 
   const rows = await select(env, "instruments", {
+    // ::text on every numeric. PostgREST emits `numeric` as a JSON number otherwise,
+    // and a client parsing that as a double loses cents -- which is the whole reason
+    // docs/API.md promises decimal strings.
     select:
-      "id,slug,symbol,mic,currency,latest_quote(price,prev_close,change,change_pct,as_of,market_state,is_stale)",
-    symbol: inList(bare),
+      "id,slug,symbol,yahoo_symbol,mic,currency," +
+      "latest_quote(price::text,prev_close::text,change::text,change_pct::text," +
+      "as_of,market_state,is_stale)",
+    or: `(symbol.${inList(bare)},yahoo_symbol.${inList(symbols)})`,
     limit: MAX_SYMBOLS * 4,
   });
 
@@ -56,9 +61,12 @@ async function quotes(env, symbols, currency) {
   const seen = new Set();
   for (const requested of symbols) {
     const [symbol, mic] = splitSymbol(requested);
-    const match = rows.find(
-      (r) => r.symbol === symbol && (!mic || r.mic.trim() === mic),
-    );
+    // A caller may send the canonical symbol, SYMBOL.MIC, or the provider symbol the
+    // brief's own examples use (VWCE.DE, BMW.DE). '.DE' is a Yahoo suffix, not a MIC,
+    // so it cannot be resolved by splitting alone.
+    const match =
+      rows.find((r) => r.symbol === symbol && (!mic || r.mic.trim() === mic)) ||
+      rows.find((r) => r.yahoo_symbol === requested);
     const quote = match?.latest_quote;
     if (!match || !quote) continue;
 
@@ -81,9 +89,11 @@ function present(requested, instrument, quote, currency, rate) {
   const native = instrument.currency.trim();
   const factor = currency === "native" || currency === native ? null : rate?.[native];
 
+  // Values arrive as strings and leave as strings. Only a conversion goes through a
+  // Number, and it is rounded straight back to the six decimals the schema stores.
   const convert = (value) => {
     if (value === null || value === undefined) return null;
-    if (!factor) return value;
+    if (!factor) return String(value);
     return (Number(value) * factor).toFixed(6);
   };
 

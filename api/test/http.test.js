@@ -63,3 +63,17 @@ test("quotes TTL is shorter than the intraday cadence", () => {
   assert.ok(TTL.history > TTL.quotes);
   assert.ok(TTL.historyClosed > TTL.history);
 });
+
+test("inList produces PostgREST's in.() form, quoted for dotted symbols", async () => {
+  const { inList } = await import("../lib/supabase.js");
+  assert.equal(inList(["AAPL", "BMW.DE"]), 'in.("AAPL","BMW.DE")');
+  // A quote in the input would break out of the filter; it is stripped, not escaped.
+  assert.equal(inList(['A"B']), 'in.("AB")');
+});
+
+test("an or-filter keeps the in. operator PostgREST requires", async () => {
+  const { inList } = await import("../lib/supabase.js");
+  const filter = `(symbol.${inList(["AAPL"])},yahoo_symbol.${inList(["BMW.DE"])})`;
+  assert.equal(filter, '(symbol.in.("AAPL"),yahoo_symbol.in.("BMW.DE"))');
+  assert.ok(filter.includes("symbol.in."), "dropping 'in.' silently matches nothing");
+});

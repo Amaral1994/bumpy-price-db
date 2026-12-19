@@ -53,7 +53,7 @@ function readCode(url, name) {
 async function legOn(env, code, on) {
   if (code === "EUR") return { rate_date: on, rate: "1" };
   const params = {
-    select: "rate_date,rate",
+    select: "rate_date,rate::text",
     base: "eq.EUR",
     quote: `eq.${code}`,
     order: "rate_date.desc",
@@ -93,7 +93,7 @@ async function single(env, base, quote, on) {
 async function series(env, base, quote, from, to) {
   const codes = [base, quote].filter((c) => c !== "EUR");
   const params = {
-    select: "quote,rate_date,rate",
+    select: "quote,rate_date,rate::text",
     base: "eq.EUR",
     quote: inList(codes),
     order: "rate_date.asc",

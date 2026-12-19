@@ -17,7 +17,8 @@ export async function onRequestGet(context) {
     return await withCache(context, TTL.intraday, async () => {
       const instrument = await resolve(context.env, symbol);
       const bars = await select(context.env, "intraday_bars", {
-        select: "ts,open,high,low,close,volume",
+        // ::text for the same reason as /v1/quotes: decimal strings on the wire.
+        select: "ts,open::text,high::text,low::text,close::text,volume",
         instrument_id: `eq.${instrument.id}`,
         order: "ts.asc",
         limit: "1000",
