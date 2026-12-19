@@ -61,11 +61,18 @@ async function stream(context, url, currency) {
 
   const slug = await slugFor(env, symbol);
   const manifest = await readManifest(env, slug);
-  const variant = manifest.variants?.[currency];
+
+  // A request for the instrument's own currency is served from `native`. The backfill
+  // skips a conversion to the currency a series is already in, so a USD-native
+  // instrument stores no USD file -- and `/v1/history/AAPL?currency=USD` 404'd with
+  // "has no USD series", which is the most natural request in the system. Asking for
+  // dollars and being told dollars are unavailable is a wrong answer, not a strict one.
+  const stored = variantName(manifest, currency);
+  const variant = manifest.variants?.[stored];
   if (!variant) {
     throw notFound(
       `'${symbol}' has no ${currency} series. Available: ` +
-        `${Object.keys(manifest.variants || {}).join(", ")}.`,
+        `${available(manifest).join(", ")}.`,
     );
   }
 
@@ -76,7 +83,9 @@ async function stream(context, url, currency) {
   if (!full && !recent) throw notFound(`No stored history for '${symbol}' in ${currency}.`);
 
   const body = concat(full, recent);
-  const etag = `W/"${slug}-${currency}-${variant.last_date}-${variant.rows}"`;
+  // Keyed on the variant actually served, so ?currency=USD and ?currency=native on a
+  // USD instrument share one cache entry instead of racing two identical bodies.
+  const etag = `W/"${slug}-${stored}-${variant.last_date}-${variant.rows}"`;
 
   return new Response(body, {
     headers: {
@@ -88,11 +97,38 @@ async function stream(context, url, currency) {
       // FX data does (1999-01-04), so this is NOT a property of the instrument.
       "x-first-date": variant.first_date ?? "",
       "x-last-date": variant.last_date ?? "",
-      "x-currency": variant.currency ?? currency,
+      // The ISO code of what is in the body. The native variant records the literal
+      // string "native", which is not a currency -- report the real code instead, so a
+      // client never has to ask a second endpoint what "native" meant.
+      "x-currency": isoCurrency(manifest, variant, stored),
+      "x-variant": stored,
       "x-source": manifest.source ?? "",
       ...CORS,
     },
   });
+}
+
+/** Which stored variant answers a request for `currency`. */
+export function variantName(manifest, currency) {
+  if (currency === "native") return "native";
+  if (manifest.variants?.[currency]) return currency;
+  const native = (manifest.native_currency || "").trim().toUpperCase();
+  return currency === native ? "native" : currency;
+}
+
+/** What a caller can usefully ask for, including the native code as an alias. */
+export function available(manifest) {
+  const names = Object.keys(manifest.variants || {});
+  const native = (manifest.native_currency || "").trim().toUpperCase();
+  if (native && names.includes("native") && !names.includes(native)) names.push(native);
+  return names.sort();
+}
+
+export function isoCurrency(manifest, variant, stored) {
+  if (stored === "native") {
+    return (manifest.native_currency || "").trim().toUpperCase() || "native";
+  }
+  return variant.currency ?? stored;
 }
 
 /** Join two gzip members into one stream, copying no bytes through the CPU. */

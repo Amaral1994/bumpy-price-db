@@ -102,11 +102,19 @@ open, and the price should be shown as last-known rather than current.
 
 Daily bars. This is the endpoint the charts use.
 
+`{symbol}` accepts the canonical symbol (`AAPL`), the unambiguous `SYMBOL.MIC` form
+(`VOD.XLON`), or the provider symbol (`ULVR.L`, `BMW.DE`) — the same three forms
+`/v1/quotes` takes. A bare symbol trading on several venues returns `409`, not a guess.
+
 | Parameter | | |
 |---|---|---|
 | `from`, `to` | optional | ISO dates; default is the full available range |
 | `currency` | optional | `native` (default), `USD`, `EUR`, `GBP` |
 | `adjusted` | optional | `false` (default) raw close, `true` split/dividend adjusted |
+
+Asking for an instrument's **own** currency is the same as asking for `native`:
+`?currency=USD` on a US stock serves the native series. Only non-native conversions are
+stored as separate files, so there is no duplicate USD copy of a USD instrument to serve.
 
 Served as **gzipped NDJSON**, one bar per line, streamed from R2 without decompression.
 Clients should send `Accept-Encoding: gzip` and let the HTTP layer handle it.
@@ -142,11 +150,17 @@ Response headers carry the range metadata:
 ```
 x-first-date: 1999-01-04     the first date available for THIS currency variant
 x-last-date:  2026-12-18
-x-currency:   EUR
+x-currency:   EUR            ISO code of the prices in the body, never "native"
+x-variant:    EUR            which stored series answered -- "native" for a native hit
 x-source:     yahoo
 ```
 
 > `x-first-date` is the one to respect. See point 1 above.
+
+`x-currency` always names a real currency: a request for `native`, or for an
+instrument's own currency, reports that instrument's code (`USD` for Apple) rather than
+the word `native`. `x-variant` says which stored file was read, so `?currency=USD` on a
+US stock returns `x-currency: USD` with `x-variant: native`.
 
 ### `GET /v1/intraday/{symbol}`
 

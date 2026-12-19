@@ -9,6 +9,7 @@ import {
 } from "../lib/http.js";
 import { splitSymbol } from "../lib/instruments.js";
 import { summarise } from "../functions/v1/health.js";
+import { available, isoCurrency, variantName } from "../functions/v1/history/[symbol].js";
 
 const u = (qs) => new URL(`https://example.test/v1/thing${qs}`);
 
@@ -161,4 +162,46 @@ test("totals add up across markets", () => {
   assert.equal(total, 15);
   assert.equal(stale, 5);
   assert.equal(lagging, 1);
+});
+
+// ------------------------------------ /v1/history currency aliasing (19 Dec 2026)
+
+const AAPL = {
+  native_currency: "USD",
+  variants: { native: { currency: "native" }, EUR: { currency: "EUR" }, GBP: { currency: "GBP" } },
+};
+const NESTLE = {
+  native_currency: "CHF",
+  variants: {
+    native: { currency: "native" }, USD: { currency: "USD" },
+    EUR: { currency: "EUR" }, GBP: { currency: "GBP" },
+  },
+};
+
+test("asking for a USD-native instrument in USD serves its native series", () => {
+  // The backfill skips converting a series to the currency it is already in, so no USD
+  // file exists for Apple -- and "give me Apple in dollars" 404'd.
+  assert.equal(variantName(AAPL, "USD"), "native");
+  assert.equal(variantName(AAPL, "native"), "native");
+});
+
+test("a real converted variant is still preferred over the alias", () => {
+  // Nestle is CHF-native and does store a USD file; the alias must not shadow it.
+  assert.equal(variantName(NESTLE, "USD"), "USD");
+  assert.equal(variantName(NESTLE, "CHF"), "native");
+});
+
+test("a currency that is genuinely absent still misses", () => {
+  assert.equal(variantName(AAPL, "JPY"), "JPY");
+  assert.equal(AAPL.variants[variantName(AAPL, "JPY")], undefined);
+});
+
+test("the available list names the native currency a caller can actually ask for", () => {
+  assert.deepEqual(available(AAPL), ["EUR", "GBP", "USD", "native"]);
+  assert.deepEqual(available(NESTLE), ["CHF", "EUR", "GBP", "USD", "native"]);
+});
+
+test("x-currency reports an ISO code, never the word native", () => {
+  assert.equal(isoCurrency(AAPL, AAPL.variants.native, "native"), "USD");
+  assert.equal(isoCurrency(AAPL, AAPL.variants.EUR, "EUR"), "EUR");
 });

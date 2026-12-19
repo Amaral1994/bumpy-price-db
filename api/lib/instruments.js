@@ -9,17 +9,34 @@ import { ApiError, notFound } from "./http.js";
 import { select } from "./supabase.js";
 
 const FIELDS =
-  "id,slug,symbol,name,type,mic,currency,price_unit,country,timezone,first_date,last_date";
+  "id,slug,symbol,yahoo_symbol,name,type,mic,currency,price_unit,country,timezone," +
+  "first_date,last_date";
 
 export async function resolve(env, raw) {
   const [symbol, mic] = splitSymbol(raw);
 
-  const rows = await select(env, "instruments", {
+  let rows = await select(env, "instruments", {
     select: FIELDS,
     symbol: `eq.${symbol}`,
     ...(mic ? { mic: `eq.${mic}` } : {}),
     limit: 5,
   });
+
+  // `splitSymbol` only recognises a 4-letter MIC suffix, so a provider symbol like
+  // ULVR.L or BMW.DE falls through as a bare symbol and matches nothing. /v1/quotes
+  // already accepts those (the brief's own examples use them), so /v1/history 404ing on
+  // a symbol the app just got a working quote for was a split-brain in one API: the
+  // chart broke for a ticker the quote list had rendered fine.
+  //
+  // A second query rather than an or-filter: it costs one extra subrequest only when the
+  // first misses, and keeps the ambiguity rule below reading plainly.
+  if (rows.length === 0) {
+    rows = await select(env, "instruments", {
+      select: FIELDS,
+      yahoo_symbol: `eq.${raw}`,
+      limit: 5,
+    });
+  }
 
   if (rows.length === 0) {
     throw notFound(`No instrument matches '${raw}'.`);
