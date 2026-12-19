@@ -59,11 +59,11 @@ Update "Using" as the system grows.
 
 | Resource | Free limit | Using | Notes |
 |---|---|---|---|
-| Supabase DB size | 500 MB / project | **15 MB** (50 of 1,648) | measured 18 Dec; ~200 MB projected at full universe. Hot slice is 2y, so history depth does not affect it |
+| Supabase DB size | 500 MB / project | **122 MB** (full universe) | measured 19 Dec at 1,646 instruments — **under the ~200 MB projection**. Hot slice is 2y, so history depth does not affect it |
 | Supabase active projects | 2 | — | app may claim the 2nd → no staging |
 | Supabase DB egress | 5 GB/mo | — | **the real ceiling**: ≈870k origin quote reads/mo |
 | Supabase backups | none on free | — | R2 is the backup; dump metadata nightly |
-| R2 storage | 10 GB-month | 28.6 MB in the live bucket (50 of 1,648) | **measured: 0.94 GB** at full universe (9.4%). P0's 430 MB was low — Yahoo history is deeper than assumed |
+| R2 storage | 10 GB-month | **610 MB** (full universe) | **measured 19 Dec: 610 MB (6%)** across 9.77M rows. The 0.94 GB extrapolation from 50 instruments ran high |
 | R2 Class A (writes) | 1M/mo | ~1,050 + 4/day (backups) | ~11,500 objects at full universe; EOD writes 3 `recent` + 1 manifest per instrument = **6,592/day ≈ 145k/mo (15%)** |
 | R2 Class B (reads) | 10M/mo | — | egress itself is free |
 | Pages/Workers requests | 100k/day (resets 00:00 UTC) | — | ≈5,000 DAU at 20 calls/user; **over = API errors all day** |
@@ -165,6 +165,15 @@ Update "Using" as the system grows.
   has the privilege may see; it does not confer access. Supabase's default privileges did
   not cover tables created as `postgres` through the session pooler. Fixed in 0002 and
   asserted by `check_db.py`.
+- **PostgREST caps rows at 1,000, whatever `limit` says.** Supabase sets `db-max-rows`,
+  and exceeding it is silent. `/v1/health` asked for 5,000, got 1,000, and so reported
+  `instruments: 1000` against 1,646 *and* derived per-market freshness from a truncated
+  sample — in the one endpoint meant to detect staleness. PostgREST has no GROUP BY, so
+  the fix is the `market_freshness` view (0006). `/v1/fx` pages instead.
+- **A view has no RLS of its own.** It runs with its *owner's* rights unless
+  `security_invoker = true` (PG 15+), so a `postgres`-owned view granted to `anon` reads
+  straight past every policy on the tables beneath it. RLS on all 11 tables is worth
+  nothing if one view tunnels under it. `check_db.py` now asserts this.
 - **PostgREST serialises `numeric` as a JSON number.** Every price went out as a double
   until each column was cast `::text`. The whole reason `API.md` promises decimal strings
   is that clients lose cents otherwise — so the cast is not cosmetic.
@@ -254,6 +263,24 @@ Each phase must end with a working, testable result.
 | P5 read API | ✅ done | 2026-12-19 | Cache smoke test **passed** on `pages.dev`. Six endpoints live at `bumpy-price-api.pages.dev`: history (gzip passthrough), quotes, instruments, intraday, fx, health. `docs/API.md` + CI on both suites. Verified live: cache MISS→HIT, 304 on ETag, 400/404 error paths, 11,598-row history stream decoding across the full/recent boundary. 172 Python + 11 edge tests. |
 | P6 monitoring & docs | ✅ done | 2026-12-19 | `housekeeping.py` (nightly metadata backup to `backups/{date}/` + prune of `job_runs`/`intraday_bars`/old run summaries) and `monitor.yml` (polls `/v1/health` twice daily, opens one deduplicated issue). Failure reporting is a step **inside** each scheduled job, not a `workflow_run` listener (rule 2). README rewritten for a non-expert. **Live run: backed up 4 tables, 4.9 KB.** 184 tests. |
 
+### Full universe loaded (19 Dec 2026)
+
+Backfill complete: **1,646 of 1,646 instruments, 9.77M rows, 610 MB in R2** (6% of the
+10 GB allowance). Postgres hot slice **122 MB of 500 MB**, 817k `daily_prices` rows.
+`/v1/health` reports `ok` across **15 venues**. Three instruments were removed or fixed
+along the way — see the `YFTzMissingError` gotcha.
+
+Two universe rows left deliberately unpriced, both recorded in `seed/unresolved.csv` and
+deactivated in Postgres by `0005`: `bbg00424ssq0-xbru` (Delta Lloyd, FIGI dead) and
+`bbg00dghm1g2-xbru` (Ahold Delhaize's Brussels line — real, but Yahoo carries only the
+Amsterdam line, already seeded as `bbg000bbbbr6-xams`).
+
+Flags raised across the run: `no_adj_close` 11,196 rows / 12 instruments,
+`jump_gt_50pct` 492 / 143, dropped-as-invalid 430 / 39, `currency_mismatch` 4.
+
+A full backfill is ~100 min; a full `loaddb` ~41 min. Both now take `--slug`, so fixing
+one instrument no longer costs a whole pass.
+
 ### Live infrastructure (18 Dec 2026)
 
 Repo `Amaral1994/bumpy-price-db` (public). Supabase project `ftpzntctmmjicpqegeri`,
@@ -325,5 +352,14 @@ progresses and a schedule firing ahead of the backfill does nothing. Verified 18
       inside each `jobs/backfill/{stamp}.json` summary, which is what `loaddb.py` reads.
       A reload clears an instrument's *unresolved* flags first, since `data_flags` has no
       natural key; anything marked resolved survives.
+- [x] **Scale the backfill to the full universe.** Done 19 Dec 2026: 1,646/1,646.
+- [ ] **Six European venues sit one session behind** (XBRU, XCSE, XHEL, XLIS, XLON, XSTO
+      at 17 Dec while XETR/XPAR/US are at 18 Dec). Inside the 4-day staleness threshold, so
+      `/v1/health` reads `ok`. Expected to close on the next EOD run — verify rather than
+      assume, since a persistent one-session lag would mean Yahoo publishes those closes
+      later than the job runs.
+- [ ] **The two mistyped XLON rows.** `EWG.L` and `SHC.L` are FTSE 250 ordinary shares
+      typed `etf` in the seed. Prices and units are correct; only the `type` filter on
+      `/v1/instruments` is wrong.
 - [ ] **Improve Nordic/Belgian resolution.** OMX Stockholm 30 yields 8 of 30 (Swedish share-class
       ticker format) and BEL 20 yields 11 of 21 (stale Wikipedia table).
