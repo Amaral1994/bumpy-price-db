@@ -31,3 +31,16 @@ alter table data_flags add constraint data_flags_kind_check check (kind in (
     'isin_conflict',
     'figi_unresolved'
 ));
+
+-- Re-file the rows the backfill wrote before this kind existed. The detail reads
+-- 'GBP/minor -> USD/major', so a currency change is visible as the code before the first
+-- slash differing from the code after the arrow. Four instruments are affected across the
+-- 19 Dec full-universe run: IHG.L and CPG.L (USD, the NYSE ADR) and BCG.L and MTLN.L
+-- (EUR, a continental line). Re-fetching 1,648 instruments to correct a label would cost
+-- two hours and change nothing else.
+update data_flags
+   set kind = 'currency_mismatch'
+ where kind = 'unit_suspect'
+   and detail::text ~ '[A-Z]{3}/[a-z]+ -> [A-Z]{3}/'
+   and substring(detail::text from '([A-Z]{3})/[a-z]+ ->')
+       is distinct from substring(detail::text from '-> ([A-Z]{3})/');
