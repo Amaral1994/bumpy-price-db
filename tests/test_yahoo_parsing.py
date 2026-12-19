@@ -46,3 +46,82 @@ def test_volume_bypasses_quantization():
     """Volume is a count: it must not be rounded to 6 decimal places or bounded as a price."""
     assert _dec(284105, quantize=False) == D("284105")
     assert _dec(0, quantize=False) == D("0")
+
+
+# --------------------------------------------------------------- bounded fetches
+
+
+class _Frame:
+    """Just enough of a DataFrame for _frame's callers to be exercised."""
+
+    empty = True
+
+    def iterrows(self):
+        return iter(())
+
+
+def _capture_calls(monkeypatch):
+    """Record the kwargs every yf.Ticker(...).history(...) call is made with."""
+    calls: list[dict] = []
+
+    class _Ticker:
+        def __init__(self, symbol):
+            self.symbol = symbol
+
+        def history(self, **kwargs):
+            calls.append({"symbol": self.symbol, **kwargs})
+            return _Frame()
+
+    import sys
+    import types
+
+    fake = types.ModuleType("yfinance")
+    fake.Ticker = _Ticker
+    monkeypatch.setitem(sys.modules, "yfinance", fake)
+    return calls
+
+
+def test_a_windowed_history_does_not_download_the_full_series(monkeypatch):
+    """The EOD retry path asks for three bars; it must not fetch thirty years.
+
+    `_frame` used to take `period="max"` unconditionally and filter client-side, so
+    every symbol missing from an EOD batch cost a full multi-decade download. Correct,
+    and ruinous: at 1,646 instruments it ran the job past its 90-minute timeout having
+    logged nothing. Yahoo honours start/end, so the request itself is bounded.
+    """
+    from datetime import date
+
+    from pricedb.sources.base import SourceError
+    from pricedb.sources.yahoo import YahooSource
+
+    calls = _capture_calls(monkeypatch)
+    src = YahooSource()
+    with pytest.raises(SourceError):
+        # Empty frame -> SourceError; the call itself is what is under test.
+        src.get_daily_history("ULVR.L", start=date(2026, 12, 15), end=date(2026, 12, 18))
+
+    assert len(calls) == 1
+    assert "period" not in calls[0], "a windowed fetch must not ask for a period"
+    assert calls[0]["start"] == date(2026, 12, 15)
+    # yfinance treats `end` as exclusive, so the last wanted day must be inside it.
+    assert calls[0]["end"] == date(2026, 12, 19)
+
+
+def test_an_unbounded_history_still_asks_for_everything(monkeypatch):
+    """The backfill passes no window and must keep getting the whole series."""
+    from pricedb.sources.base import SourceError
+    from pricedb.sources.yahoo import YahooSource
+
+    calls = _capture_calls(monkeypatch)
+    with pytest.raises(SourceError):
+        YahooSource().get_daily_history("ULVR.L")
+
+    assert calls == [
+        {
+            "symbol": "ULVR.L",
+            "period": "max",
+            "auto_adjust": False,
+            "actions": True,
+            "raise_errors": True,
+        }
+    ]

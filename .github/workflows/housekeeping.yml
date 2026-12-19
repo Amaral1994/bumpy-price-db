@@ -42,6 +42,9 @@ jobs:
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
           GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           PYTHONPATH: src
+          # Python block-buffers stdout when it is piped, so a long job logs nothing until it
+          # exits -- and a job the runner kills loses its whole log. Progress must be live.
+          PYTHONUNBUFFERED: "1"
         run: |
           python -m pricedb.housekeeping --store r2 \
             ${{ inputs.skip_backup && '--skip-backup' || '' }}

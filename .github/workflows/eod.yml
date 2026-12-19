@@ -53,11 +53,12 @@ jobs:
       - name: Run EOD
         env:
           PYTHONPATH: src
-          # eod.py writes R2 only. DATABASE_URL belongs to the load step below, which is
-          # what moves instruments.last_date -- the column /v1/health reads.
-          # DATABASE_URL must be the Supabase SESSION POOLER URI. The direct connection
-          # is IPv6-only on the free plan and Actions runners are IPv4-only.
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          # Python block-buffers stdout when it is piped, so a long job logs nothing until it
+          # exits -- and a job the runner kills loses its whole log. Progress must be live.
+          PYTHONUNBUFFERED: "1"
+          # No DATABASE_URL here on purpose: eod.py writes R2 only and never opens a
+          # database. The load step below is what moves instruments.last_date -- the
+          # column /v1/health reads -- and that is where the credential belongs.
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
@@ -79,6 +80,9 @@ jobs:
         if: ${{ !inputs.dry_run }}
         env:
           PYTHONPATH: src
+          # Python block-buffers stdout when it is piped, so a long job logs nothing until it
+          # exits -- and a job the runner kills loses its whole log. Progress must be live.
+          PYTHONUNBUFFERED: "1"
           GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}

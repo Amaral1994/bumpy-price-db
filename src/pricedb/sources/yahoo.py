@@ -101,9 +101,28 @@ class YahooSource(PriceSource):
             raise TemporarySourceError(msg) from last
         raise SourceError(msg) from last
 
-    def _frame(self, symbol: str, period: str = "max"):
+    def _frame(
+        self, symbol: str, period: str = "max", *,
+        start: date | None = None, end: date | None = None,
+    ):
+        """One symbol's frame. Bounded when a window is given, else the full history.
+
+        Asking for `period="max"` and filtering client-side is correct but ruinously
+        expensive in the EOD retry path: a full multi-decade download per symbol to
+        keep three bars. Yahoo honours start/end, so bound the request itself.
+        """
         import yfinance as yf
 
+        if start is not None or end is not None:
+            # yfinance treats `end` as exclusive, as yf.download does.
+            stop = end + timedelta(days=1) if end is not None else None
+            return self._retry(
+                f"history({symbol} {start}..{end})",
+                lambda: yf.Ticker(symbol).history(
+                    start=start, end=stop,
+                    auto_adjust=False, actions=True, raise_errors=True,
+                ),
+            )
         return self._retry(
             f"history({symbol})",
             lambda: yf.Ticker(symbol).history(
@@ -116,7 +135,7 @@ class YahooSource(PriceSource):
     def get_daily_history(
         self, symbol: str, *, start: date | None = None, end: date | None = None
     ) -> list[DailyBar]:
-        frame = self._frame(symbol)
+        frame = self._frame(symbol, start=start, end=end)
         if frame is None or frame.empty:
             raise SourceError(f"no history for {symbol}")
 
@@ -240,6 +259,7 @@ class YahooSource(PriceSource):
         missing = [s for s, bars in out.items() if not bars]
         if missing and retry_singles:
             recovered = 0
+            print(f"    retrying {len(missing)} symbol(s) individually", flush=True)
             for symbol in missing:
                 try:
                     bars = self.get_daily_history(symbol, start=start, end=end)
@@ -249,7 +269,8 @@ class YahooSource(PriceSource):
                     out[symbol] = bars
                     recovered += 1
             if recovered:
-                print(f"    recovered {recovered}/{len(missing)} symbols individually")
+                print(f"    recovered {recovered}/{len(missing)} symbols individually",
+                      flush=True)
 
         for bars in out.values():
             bars.sort(key=lambda b: b.trade_date)

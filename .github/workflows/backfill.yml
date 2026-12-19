@@ -44,6 +44,9 @@ jobs:
       - name: Backfill to R2
         env:
           PYTHONPATH: src
+          # Python block-buffers stdout when it is piped, so a long job logs nothing until it
+          # exits -- and a job the runner kills loses its whole log. Progress must be live.
+          PYTHONUNBUFFERED: "1"
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}

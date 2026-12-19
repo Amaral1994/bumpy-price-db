@@ -43,6 +43,9 @@ jobs:
       - name: Load
         env:
           PYTHONPATH: src
+          # Python block-buffers stdout when it is piped, so a long job logs nothing until it
+          # exits -- and a job the runner kills loses its whole log. Progress must be live.
+          PYTHONUNBUFFERED: "1"
           GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}

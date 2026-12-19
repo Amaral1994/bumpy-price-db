@@ -230,3 +230,27 @@ def test_eod_itself_has_no_database_path():
     src = Path("src/pricedb/eod.py").read_text()
     assert "psycopg" not in src
     assert "db." not in src.replace("pricedb.", "")
+
+
+def test_long_jobs_log_live_rather_than_at_exit():
+    """A job the runner kills must still have logged what it did.
+
+    Python block-buffers stdout when it is piped. The EOD run that hit its timeout had
+    printed its instrument count, its fetch tally and its retry progress -- all of it
+    died in the buffer, so a 90-minute run left one stderr line to diagnose from.
+    """
+    from pathlib import Path
+
+    import yaml
+
+    for name in ("eod", "backfill", "load-db", "intraday", "housekeeping"):
+        wf = yaml.safe_load(Path(f".github/workflows/{name}.yml").read_text())
+        steps = [
+            s for job in wf["jobs"].values() for s in job["steps"]
+            if "python -m pricedb" in str(s.get("run", ""))
+        ]
+        assert steps, f"{name}.yml runs no pricedb job"
+        for step in steps:
+            assert str(step.get("env", {}).get("PYTHONUNBUFFERED")) == "1", (
+                f"{name}.yml: {step.get('name')} buffers its output"
+            )
