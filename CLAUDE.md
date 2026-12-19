@@ -116,6 +116,19 @@ Update "Using" as the system grows.
   IPv4-only. CI must use the **session-mode pooler** (`aws-0-<region>.pooler.supabase.com:5432`,
   username `postgres.<project-ref>`). The IPv4 add-on needs the paid Pro plan. Avoid the
   transaction pooler (6543): no prepared statements, which psycopg uses by default.
+- **RLS without a GRANT denies everything.** 0001 enabled RLS and created `anon_read`
+  policies but never granted `select`, and the live API returned `42501 permission denied`
+  on every database-backed endpoint. A policy restricts which rows a role that *already*
+  has the privilege may see; it does not confer access. Supabase's default privileges did
+  not cover tables created as `postgres` through the session pooler. Fixed in 0002 and
+  asserted by `check_db.py`.
+- **PostgREST serialises `numeric` as a JSON number.** Every price went out as a double
+  until each column was cast `::text`. The whole reason `API.md` promises decimal strings
+  is that clients lose cents otherwise — so the cast is not cosmetic.
+- **`/v1/history` returns positional arrays with numeric literals**, not objects with
+  string prices like the JSON endpoints. The bytes are streamed from R2 untouched (rule
+  10), so the wire format is whatever the backfill wrote. Exact as text; parse as decimal,
+  not as a double.
 - **The edge cache is per-colo, and `max-age` is exact.** Measured 19 Dec 2026 on
   `pages.dev`: HIT with a rising `age` header to 55 s, MISS precisely at 60 s, so the
   TTLs in `API.md` are honoured literally. But a request from one country HIT an entry
@@ -195,7 +208,7 @@ Each phase must end with a working, testable result.
 | P2 adapters + backfill | ✅ done | 2026-12-10 | `PriceSource` protocol + Yahoo and Frankfurter adapters; unit normalisation, rule-6 validation, FX conversion, R2 layout (gzip-member concatenation verified), resumable backfill. **50/50 instruments backfilled**, 449,056 rows, 28.6 MB via the local store. 104 tests. Postgres writer built but never executed — no database exists. |
 | P3 daily EOD + FX | ✅ done | 2026-12-18 | EOD R2 side (incremental `recent` rewrite + year rollover; 96.5% write saving measured). Postgres write layer completed and **executed against the live Supabase project**: instruments upsert, `latest_quote`, `fx_daily`/`fx_latest`, `data_flags` reload, `job_runs`. `loaddb.py` fills the hot slice from R2 rather than from any provider. 158 tests. |
 | P4 intraday | ✅ done | 2026-12-18 | `get_intraday_bars`/`get_quotes` on the Yahoo adapter; `intraday.py` writes `intraday_bars` (5d, Postgres only) and refreshes `latest_quote`. Market-hours gating via `exchange_calendars`, GBp normalised before storage, 5-day prune in the job. `intraday.yml` on `*/30 8-21 * * 1-5`. **Live run: 49/50 instruments, 692 bars, 49 quotes.** 172 tests. |
-| P5 read API | not started | — | |
+| P5 read API | ✅ done | 2026-12-19 | Cache smoke test **passed** on `pages.dev`. Six endpoints live at `bumpy-price-api.pages.dev`: history (gzip passthrough), quotes, instruments, intraday, fx, health. `docs/API.md` + CI on both suites. Verified live: cache MISS→HIT, 304 on ETag, 400/404 error paths, 11,598-row history stream decoding across the full/recent boundary. 172 Python + 11 edge tests. |
 | P6 monitoring & docs | not started | — | |
 
 ### Live infrastructure (18 Dec 2026)
@@ -215,6 +228,11 @@ Measured with 50 of 1,648 instruments loaded:
 The Postgres figure is consistent with P0's ~200 MB estimate, so the 2-year hot slice
 fits with room to spare. Re-measure after widening the universe rather than trusting the
 extrapolation.
+
+**Read API live at <https://bumpy-price-api.pages.dev>** (Pages project `bumpy-price-api`,
+R2 `HISTORY` binding, `SUPABASE_URL` + `SUPABASE_ANON_KEY` as Pages secrets). Deployed
+with `cd api && npx wrangler pages deploy --commit-dirty=true`. The anon key is the only
+credential at the edge; `service_role` must never go there.
 
 Workflows: `verify.yml` (credentials), `migrate.yml` (schema, dry-run by default),
 `backfill.yml` (resumable, 50 at a time) and `load-db.yml` (hot slice from R2 into
