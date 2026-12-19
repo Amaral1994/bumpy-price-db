@@ -291,3 +291,20 @@ def test_the_catch_up_pass_runs_the_day_after_a_session():
     crons = [c["cron"] for c in wf[True]["schedule"]]
     assert "0 23 * * 1-5" in crons, "primary pass after the US close"
     assert "0 12 * * 2-6" in crons, "catch-up covers session day D on D+1"
+
+
+def test_a_limited_eod_run_does_not_pay_for_a_full_load():
+    """`limit` must reach the load step, not only the EOD step.
+
+    Until 19 Dec 2026 a 60-instrument test run still loaded all 1,646 into Postgres --
+    about 45 minutes -- so the cheap thing to test was gated behind the expensive thing
+    it does not exercise.
+    """
+    from pathlib import Path
+
+    wf = Path(".github/workflows/eod.yml").read_text()
+    load = wf.split("Load the hot slice from R2", 1)[1]
+    assert "pricedb.loaddb" in load
+    assert "inputs.limit" in load.split("report-failure", 1)[0], (
+        "the load step must honour the same limit as the EOD step"
+    )

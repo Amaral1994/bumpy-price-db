@@ -341,3 +341,94 @@ def test_a_holiday_is_skipped_rather_than_reported_empty():
     boxing_day = datetime(2026, 12, 26, 23, 0, tzinfo=UTC)
     got = last_closed_session("XETR", boxing_day)
     assert got is not None and got <= date(2026, 12, 24)
+
+
+# ----------------------------------------- unchanged writes are skipped (19 Dec 2026)
+
+def _spy(store):
+    """Record every key put through `store`, still writing it."""
+    keys: list[str] = []
+    real = store.put
+
+    def put(key, body, **kw):
+        keys.append(key)
+        return real(key, body, **kw)
+
+    store.put = put
+    return keys
+
+
+def test_rewriting_identical_bars_costs_no_put(tmp_path):
+    """Deterministic gzip is what makes the second daily pass nearly free in Class A ops."""
+    store = LocalStore(str(tmp_path))
+    bars = [bar(date(2026, 12, 17), "10"), bar(date(2026, 12, 18), "11")]
+
+    summary, _, written = update_variant(store, "slug-x", NATIVE, bars, boundary=2026)
+    assert written > 0, "the first write must actually happen"
+
+    keys = _spy(store)
+    again, _, written_again = update_variant(store, "slug-x", NATIVE, bars, boundary=2026)
+    assert keys == [], f"identical bars should write nothing, wrote {keys}"
+    assert written_again == 0
+    assert again.rows == summary.rows, "the summary must stay truthful when nothing is written"
+    assert again.last_date == summary.last_date
+
+
+def test_a_changed_bar_is_still_written(tmp_path):
+    store = LocalStore(str(tmp_path))
+    update_variant(store, "slug-y", NATIVE, [bar(date(2026, 12, 17), "10")], boundary=2026)
+    keys = _spy(store)
+    _, _, written = update_variant(
+        store, "slug-y", NATIVE,
+        [bar(date(2026, 12, 17), "10"), bar(date(2026, 12, 18), "11")],
+        boundary=2026,
+    )
+    assert written > 0 and keys, "a new bar must reach the store"
+
+
+def test_a_revised_close_for_a_known_day_is_written(tmp_path):
+    """Skipping must compare bytes, not dates: Yahoo restates a close after the fact."""
+    store = LocalStore(str(tmp_path))
+    update_variant(store, "slug-r", NATIVE, [bar(date(2026, 12, 17), "10")], boundary=2026)
+    keys = _spy(store)
+    _, _, written = update_variant(
+        store, "slug-r", NATIVE, [bar(date(2026, 12, 17), "12.5")], boundary=2026
+    )
+    assert written > 0 and keys, "a corrected price is a change even on a known date"
+
+
+def test_an_unchanged_manifest_is_not_rewritten_for_its_timestamp(tmp_path):
+    from pricedb.history import VariantSummary, write_manifest
+
+    store = LocalStore(str(tmp_path))
+    kw = {
+        "symbol": "AAPL", "native_currency": "USD", "price_unit": "major",
+        "source": "yahoo",
+        "variants": {
+            NATIVE: VariantSummary(NATIVE, 2, date(2026, 12, 17), date(2026, 12, 18), 10, 20)
+        },
+    }
+    write_manifest(store, "slug-z", **kw)
+
+    keys = _spy(store)
+    write_manifest(store, "slug-z", **kw)
+    assert keys == [], "only updated_at changed, so there is nothing to publish"
+
+    kw["variants"] = {
+        NATIVE: VariantSummary(NATIVE, 3, date(2026, 12, 17), date(2026, 12, 21), 10, 25)
+    }
+    write_manifest(store, "slug-z", **kw)
+    assert len(keys) == 1, "a real change must still be written"
+
+
+def test_a_missing_manifest_is_always_written(tmp_path):
+    """Its absence is what marks an instrument for retry, so it can never be skipped."""
+    from pricedb.history import VariantSummary, key_manifest, write_manifest
+
+    store = LocalStore(str(tmp_path))
+    write_manifest(
+        store, "slug-w", symbol="AAPL", native_currency="USD", price_unit="major",
+        source="yahoo",
+        variants={NATIVE: VariantSummary(NATIVE, 1, None, None, 1, 1)},
+    )
+    assert store.get(key_manifest("slug-w")) is not None

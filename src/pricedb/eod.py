@@ -89,11 +89,20 @@ def update_variant(
     from .history import CONTENT_TYPE, encode_rows, gzip_bytes
 
     body = gzip_bytes(encode_rows(to_recent))
-    store.put(
-        key_series(slug, currency, "recent"), body,
-        content_type=CONTENT_TYPE, content_encoding="gzip",
-    )
-    written = len(body)
+    # `gzip_bytes` pins mtime=0, so identical bars compress to identical bytes and an
+    # unchanged variant can be recognised by comparison alone. The old body is already
+    # in hand from the merge above, so this costs no extra request -- and it is what
+    # makes the second daily pass nearly free: the catch-up exists for the venues Yahoo
+    # publishes late, and writing the other ~1,400 instruments again to find out nothing
+    # changed is what would have taken Class A from ~145k/month to ~283k.
+    if recent_body is not None and body == recent_body:
+        written = 0
+    else:
+        store.put(
+            key_series(slug, currency, "recent"), body,
+            content_type=CONTENT_TYPE, content_encoding="gzip",
+        )
+        written = len(body)
 
     full_body = store.get(key_series(slug, currency, "full"))
     full_rows = len(decode_rows(_gunzip(full_body))) if full_body else 0

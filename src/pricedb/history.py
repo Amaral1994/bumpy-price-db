@@ -189,12 +189,38 @@ def write_manifest(
             for name, v in sorted(variants.items())
         },
     }
+    # `updated_at` moves every run, so a byte comparison would never match. Compare
+    # everything else: when an instrument's series did not change, neither did its
+    # manifest in any way a reader can observe, and the PUT is a Class A write bought
+    # for a changed timestamp nobody reads. One per instrument per run is ~1,650 a day.
+    if not _manifest_differs(store, slug, manifest):
+        return manifest
+
     store.put(
         key_manifest(slug),
         json.dumps(manifest, indent=1).encode(),
         content_type=MANIFEST_TYPE,
     )
     return manifest
+
+
+def _manifest_differs(store: ObjectStore, slug: str, manifest: dict) -> bool:
+    """Whether `manifest` says anything new, ignoring `updated_at`.
+
+    Returns True when no manifest is stored yet -- a missing manifest must always be
+    written, because its absence is exactly what marks an instrument as needing a retry
+    (it is written last, after every variant).
+    """
+    body = store.get(key_manifest(slug))
+    if body is None:
+        return True
+    try:
+        stored = json.loads(body)
+    except (ValueError, TypeError):
+        return True
+    return {k: v for k, v in stored.items() if k != "updated_at"} != {
+        k: v for k, v in manifest.items() if k != "updated_at"
+    }
 
 
 def read_series(store: ObjectStore, slug: str, currency: str) -> list[list[object]]:

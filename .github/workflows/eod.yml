@@ -111,7 +111,13 @@ jobs:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
-        run: python -m pricedb.loaddb --store r2
+        # `limit` reaches this step too. It did not until 19 Dec 2026, so a 60-instrument
+        # test run of the EOD step still paid for a full ~45 min load of all 1,646 -- the
+        # cheap thing to test was gated behind the expensive thing it does not exercise.
+        run: |
+          python -m pricedb.loaddb \
+            --store r2 \
+            ${{ inputs.limit && format('--limit {0}', inputs.limit) || '' }}
 
       - uses: ./.github/actions/report-failure
         if: failure()
