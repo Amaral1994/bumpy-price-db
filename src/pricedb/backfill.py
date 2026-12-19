@@ -110,7 +110,14 @@ def backfill_one(
         currency, unit = declared.currency, declared.unit
         if declared.unit != seed_unit or declared.currency != seed_currency:
             res.unit_corrected = f"{seed_currency}/{seed_unit} -> {currency}/{unit}"
-            res.flags.append("unit_suspect")
+            # A unit disagreement is a convention difference on the same security, and
+            # taking the source's answer is what stops GBp being read as GBP. A *currency*
+            # disagreement is a different claim: measured on IHG.L and CPG.L, Yahoo serves
+            # the US ADR's USD series under the .L ticker, so the prices are consistent but
+            # belong to another listing. Flagged separately so it can be found.
+            res.flags.append(
+                "currency_mismatch" if declared.currency != seed_currency else "unit_suspect"
+            )
 
     bars = [normalise_bar(b, unit) for b in bars]
 
@@ -122,7 +129,9 @@ def backfill_one(
     ]
     if res.unit_corrected:
         res.flag_rows.append(
-            {"slug": slug, "trade_date": None, "kind": "unit_suspect",
+            {"slug": slug, "trade_date": None,
+             "kind": "currency_mismatch" if "currency_mismatch" in res.flags
+                     else "unit_suspect",
              "detail": res.unit_corrected, "dropped": False}
         )
     dropped = sum(1 for r in rejections if is_fatal(r.kind))

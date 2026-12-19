@@ -144,3 +144,19 @@ def test_flag_kinds_in_code_are_all_allowed_by_the_schema():
 
     assert used, "no flag kinds found -- the pattern stopped matching"
     assert used <= allowed, f"kinds not permitted by the schema: {sorted(used - allowed)}"
+
+
+def test_currency_and_unit_mismatches_are_distinguishable():
+    """A unit disagreement is a convention difference on the same security; a currency
+    disagreement may mean the source is serving a different listing entirely (measured:
+    Yahoo returns the NYSE ADR under IHG.L). They must not share one flag kind."""
+    import re
+    from pathlib import Path
+
+    src = Path("src/pricedb/backfill.py").read_text()
+    assert "currency_mismatch" in src
+    assert 'declared.currency != seed_currency' in src
+
+    sql = "".join(p.read_text() for p in sorted(Path("db/migrations").glob("*.sql")))
+    allowed = set(re.findall(r"'([a-z_]+)'", re.findall(r"kind\s+in\s*\(([^)]*)\)", sql)[-1]))
+    assert {"unit_suspect", "currency_mismatch", "no_adj_close"} <= allowed
