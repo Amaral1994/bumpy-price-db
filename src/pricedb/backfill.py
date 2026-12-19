@@ -140,7 +140,7 @@ def backfill_one(
     if missing_adj:
         res.flags.append(f"no_adj_close:{missing_adj}")
         res.flag_rows.append(
-            {"slug": slug, "trade_date": None, "kind": "unit_suspect",
+            {"slug": slug, "trade_date": None, "kind": "no_adj_close",
              "detail": f"adj_close unusable on {missing_adj}/{len(kept)} rows",
              "dropped": False}
         )

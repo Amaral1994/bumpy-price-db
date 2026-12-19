@@ -124,3 +124,23 @@ def test_instruments_is_backed_up_because_slugs_cannot_be_rederived():
                                        housekeeping.SUMMARY_RETENTION_DAYS])
 def test_retention_windows_are_sane(retention):
     assert 7 <= retention <= 365
+
+
+def test_flag_kinds_in_code_are_all_allowed_by_the_schema():
+    """A kind the CHECK rejects fails the whole loaddb transaction for that instrument.
+    0001 had no 'no_adj_close', which is why backfill filed those as 'unit_suspect'."""
+    import re
+    from pathlib import Path
+
+    # The newest `kind in (...)` list across the migrations is the live constraint.
+    sql = "".join(p.read_text() for p in sorted(Path("db/migrations").glob("*.sql")))
+    lists = re.findall(r"kind\s+in\s*\(([^)]*)\)", sql)
+    assert lists, "no kind CHECK found in the migrations"
+    allowed = set(re.findall(r"'([a-z_]+)'", lists[-1]))
+
+    used = set()
+    for path in Path("src/pricedb").glob("*.py"):
+        used |= set(re.findall(r'"kind":\s*"([a-z_]+)"', path.read_text()))
+
+    assert used, "no flag kinds found -- the pattern stopped matching"
+    assert used <= allowed, f"kinds not permitted by the schema: {sorted(used - allowed)}"
