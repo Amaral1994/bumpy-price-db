@@ -119,11 +119,43 @@ def _gunzip(body: bytes | None) -> bytes:
     return gzip.decompress(body) if body else b""
 
 
+def drop_unfinished_sessions(
+    bars: list[DailyBar], calendar: str | None, *, now: datetime,
+) -> tuple[list[DailyBar], int]:
+    """Drop bars for a session that has not closed yet.
+
+    Yahoo happily returns a bar for a day still in progress. Written to `recent` it
+    becomes that day's *close* until a later run overwrites it, so the API would serve a
+    half-formed intraday value as a settled figure. This is what blocks running EOD more
+    than once a day, and the timing cannot be threaded around: Europe's closes land after
+    07:28 UTC while European markets open at 08:00. So the window carries the guard.
+
+    **Undecided means still open here, the opposite of `intraday.venue_is_open`'s
+    convention, because the asymmetry of harm is reversed.** There, a wrong "closed"
+    freezes an instrument forever, so unknown must mean refresh. Here, a wrong "closed"
+    writes a provisional price, while a wrong "open" only defers the bar to the next run
+    -- and the next run sees it as yesterday, so it lands anyway. Deferring is the benign
+    error. That also means a stale `exchange_calendars` (4.13 ships sessions only to
+    2027-12-17) degrades to "everything lands one run late", not to bad data.
+    """
+    today = now.date()
+    if not any(b.trade_date >= today for b in bars):
+        return bars, 0
+    from .intraday import venue_is_open
+
+    if venue_is_open(calendar, now) is False:
+        return bars, 0          # session done; today's bar is final
+    kept = [b for b in bars if b.trade_date < today]
+    return kept, len(bars) - len(kept)
+
+
 def update_one(
     row: dict[str, str], bars: list[DailyBar], source: YahooSource, table: RateTable,
     store: ObjectStore, *, boundary: int, declared_currency: str | None = None,
+    now: datetime | None = None,
 ) -> EodResult:
     slug, symbol = row["slug"], row["yahoo_symbol"]
+    now = now or datetime.now(UTC)
     res = EodResult(slug=slug, symbol=symbol, status="failed")
     if not bars:
         res.status = "no_data"
@@ -139,6 +171,13 @@ def update_one(
         if parsed.currency != currency or parsed.unit != unit:
             res.flags.append("unit_suspect")
             currency, unit = parsed.currency, parsed.unit
+
+    bars, provisional = drop_unfinished_sessions(bars, row.get("calendar"), now=now)
+    if provisional:
+        res.flags.append(f"provisional:{provisional}")
+    if not bars:
+        res.status = "no_data"
+        return res
 
     bars = [normalise_bar(b, unit) for b in bars]
     kept, rejections = validate_series(bars)
@@ -292,6 +331,11 @@ def _write_summary(store: ObjectStore, results: list[EodResult]) -> None:
         "items_no_data": sum(1 for r in results if r.status == "no_data"),
         "bytes_written": sum(r.bytes_written for r in ok),
         "year_rollovers": sum(1 for r in ok if r.rolled_year),
+        # Bars held back because the session had not closed. A nonzero count on the
+        # 23:00 firing would mean a venue is trading later than its calendar says.
+        "items_with_provisional_bars": sum(
+            1 for r in results if any(f.startswith("provisional:") for f in r.flags)
+        ),
         "failures": [{"slug": r.slug, "error": r.error}
                      for r in results if r.status == "failed"],
     }
@@ -328,6 +372,8 @@ def main() -> None:
         print(f"bytes written {total:,} ({total / len(ok):,.0f} per instrument)")
         if rolls := sum(1 for r in ok if r.rolled_year):
             print(f"year rollovers (full rewritten): {rolls}")
+    if held := sum(1 for r in results if any(f.startswith("provisional:") for f in r.flags)):
+        print(f"held back {held} instrument(s) with a session still open")
     for r in results:
         if r.status == "failed":
             print(f"  FAIL {r.symbol}: {r.error}")

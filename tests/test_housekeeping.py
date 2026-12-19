@@ -254,3 +254,40 @@ def test_long_jobs_log_live_rather_than_at_exit():
             assert str(step.get("env", {}).get("PYTHONUNBUFFERED")) == "1", (
                 f"{name}.yml: {step.get('name')} buffers its output"
             )
+
+
+def test_a_second_eod_pass_cannot_write_an_open_session():
+    """The midday catch-up is only safe while the guard exists.
+
+    EOD's window ends at today, and at 12:00 UTC European markets are open, so without
+    drop_unfinished_sessions Yahoo's partial bar would be stored as that day's close.
+    If someone removes the guard, this says which schedule depends on it.
+    """
+    from pathlib import Path
+
+    import yaml
+
+    wf = yaml.safe_load(Path(".github/workflows/eod.yml").read_text())
+    crons = {c["cron"] for c in wf[True]["schedule"]}
+    src = Path("src/pricedb/eod.py").read_text()
+
+    if len(crons) > 1:
+        assert "drop_unfinished_sessions" in src, (
+            "eod.yml fires more than once a day but the open-session guard is gone"
+        )
+    assert wf["concurrency"]["group"], "two schedules need the overlap guard"
+    assert wf["concurrency"]["cancel-in-progress"] is False, (
+        "a queued EOD must wait, not cancel one mid-write"
+    )
+
+
+def test_the_catch_up_pass_runs_the_day_after_a_session():
+    """Sessions are Mon-Fri, so the pass that catches late closes must be Tue-Sat."""
+    from pathlib import Path
+
+    import yaml
+
+    wf = yaml.safe_load(Path(".github/workflows/eod.yml").read_text())
+    crons = [c["cron"] for c in wf[True]["schedule"]]
+    assert "0 23 * * 1-5" in crons, "primary pass after the US close"
+    assert "0 12 * * 2-6" in crons, "catch-up covers session day D on D+1"

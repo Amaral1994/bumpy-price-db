@@ -5,13 +5,30 @@ name: Daily EOD
 # the backfill progresses, and a schedule firing ahead of the backfill does nothing rather
 # than writing empty series. Pass include_unbackfilled to override.
 #
-# Runs after the US close. Market close is 21:00 UTC in winter and 20:00 in summer, so
-# 23:00 UTC clears both with margin. GitHub cron is best-effort and routinely fires late
-# or skips entirely, which is why the job re-reads a multi-day window and is idempotent
-# rather than assuming it ran yesterday.
+# Runs twice for each session, for two different reasons.
+#
+# 23:00 UTC Mon-Fri is the primary pass, after the US close -- 21:00 UTC in winter and
+# 20:00 in summer, so 23:00 clears both with margin.
+#
+# 12:00 UTC Tue-Sat is the catch-up, and it exists because of a measured failure rather
+# than a hypothetical one. On 19 Dec 2026 the primary pass fetched at 07:28 UTC and
+# Yahoo had not yet published Friday's European closes; they were there by 10:40. Six
+# venues (XBRU, XCSE, XHEL, XLIS, XLON, XSTO) sat a full session behind with every job
+# reporting success, because a run can only write what the source is serving. The
+# catch-up covers session day D on D+1, hence Tue-Sat.
+#
+# Running midday is only safe because `drop_unfinished_sessions` holds back a bar whose
+# session has not closed -- European markets are open at 12:00 UTC and Yahoo would
+# otherwise serve a partial bar that gets stored as the day's close. Do not add a
+# schedule without that guard.
+#
+# GitHub cron is best-effort and routinely fires late or skips entirely, which is why
+# the job re-reads a multi-day window and is idempotent rather than assuming it ran
+# yesterday. Two passes a day puts R2 Class A writes at roughly 283k/month of 1M.
 on:
   schedule:
     - cron: "0 23 * * 1-5"
+    - cron: "0 12 * * 2-6"
   workflow_dispatch:
     inputs:
       dry_run:

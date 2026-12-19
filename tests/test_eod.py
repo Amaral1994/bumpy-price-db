@@ -1,6 +1,6 @@
 import threading
 import time
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal as D
 
 from pricedb.eod import merge_bars, update_variant
@@ -216,3 +216,85 @@ def test_r2_pool_is_bigger_than_the_write_concurrency():
     from pricedb.storage.r2 import MAX_POOL_CONNECTIONS
 
     assert MAX_POOL_CONNECTIONS > DEFAULT_CONCURRENCY
+
+
+# ------------------------------------------------------ unfinished-session guard
+
+
+def _bars_through(last: date) -> list[DailyBar]:
+    return [bar(date(2026, 12, d), str(10 + d)) for d in range(15, last.day + 1)]
+
+
+def test_a_bar_for_a_session_still_open_is_held_back(monkeypatch):
+    """Yahoo returns a partial bar mid-session; stored, it becomes that day's close."""
+    from pricedb import eod
+
+    monkeypatch.setattr("pricedb.intraday.venue_is_open", lambda cal, when: True)
+    bars = _bars_through(date(2026, 12, 18))
+    kept, held = eod.drop_unfinished_sessions(
+        bars, "XLON", now=datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
+    )
+    assert held == 1
+    assert [b.trade_date.day for b in kept] == [15, 16, 17]
+
+
+def test_a_closed_session_keeps_its_final_bar(monkeypatch):
+    """The 23:00 UTC firing must still write the day it just finished."""
+    from pricedb import eod
+
+    monkeypatch.setattr("pricedb.intraday.venue_is_open", lambda cal, when: False)
+    bars = _bars_through(date(2026, 12, 18))
+    kept, held = eod.drop_unfinished_sessions(
+        bars, "XLON", now=datetime(2026, 12, 18, 23, 0, tzinfo=UTC)
+    )
+    assert held == 0
+    assert [b.trade_date.day for b in kept] == [15, 16, 17, 18]
+
+
+def test_undecided_defers_the_bar_unlike_intraday(monkeypatch):
+    """The polarity is deliberately the opposite of intraday's, and must stay that way.
+
+    intraday treats unknown as "refresh anyway", because a wrong "closed" freezes an
+    instrument forever. Here a wrong "closed" writes a provisional price, while a wrong
+    "open" only defers the bar to the next run -- where it is yesterday, and lands. So
+    unknown must defer. A stale exchange_calendars then costs one run of latency, not
+    bad data.
+    """
+    from pricedb import eod
+
+    monkeypatch.setattr("pricedb.intraday.venue_is_open", lambda cal, when: None)
+    kept, held = eod.drop_unfinished_sessions(
+        _bars_through(date(2026, 12, 18)), None,
+        now=datetime(2026, 12, 18, 12, 0, tzinfo=UTC),
+    )
+    assert held == 1, "an unknown calendar must defer today's bar, not write it"
+    assert [b.trade_date.day for b in kept] == [15, 16, 17]
+
+
+def test_history_only_bars_never_consult_the_calendar(monkeypatch):
+    """No bar for today means nothing to decide -- and no needless calendar call."""
+    from pricedb import eod
+
+    def boom(cal, when):
+        raise AssertionError("calendar consulted with no current-day bar present")
+
+    monkeypatch.setattr("pricedb.intraday.venue_is_open", boom)
+    bars = _bars_through(date(2026, 12, 17))
+    kept, held = eod.drop_unfinished_sessions(
+        bars, "XLON", now=datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
+    )
+    assert held == 0 and len(kept) == 3
+
+
+def test_deferring_is_self_healing():
+    """A bar held back today is plain history tomorrow, so it lands on the next run."""
+    from pricedb import eod
+
+    bars = _bars_through(date(2026, 12, 18))
+    today, _ = eod.drop_unfinished_sessions(
+        bars, None, now=datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
+    )
+    tomorrow, held = eod.drop_unfinished_sessions(
+        bars, None, now=datetime(2026, 12, 19, 12, 0, tzinfo=UTC)
+    )
+    assert len(today) == 3 and len(tomorrow) == 4 and held == 0
