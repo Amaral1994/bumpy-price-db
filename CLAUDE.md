@@ -227,9 +227,12 @@ progresses and a schedule firing ahead of the backfill does nothing. Verified 18
 
 ### Open items
 
-- [ ] **Run the `*.pages.dev` cache smoke test.** Built and ready at
-      `infra/pages-cache-smoke/` + `scripts/smoke_cache.sh`; needs a Cloudflare login, which
-      this environment has no credentials for. Must pass before any P5 API code.
+- [x] **Run the `*.pages.dev` cache smoke test.** **PASSED 19 Dec 2026** on
+      `bumpy-cache-smoke.pages.dev`: MISS then two HITs returning the same nonce from
+      `caches.default`. Edge caching is real on `pages.dev`, so the read API needs no
+      custom domain to meet its latency target and the `API.md` TTL table is
+      implementable as written. The P0 finding that `cache.put()` is a no-op on
+      `workers.dev` is what made this worth proving rather than assuming.
 - [ ] **Will the mobile app also use Supabase?** If yes, both free project slots are consumed and
       there is no staging project — dev becomes local Postgres in Docker. The schema already
       creates the `anon` role when absent, so it applies to a bare Postgres unchanged.

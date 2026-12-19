@@ -1,0 +1,13 @@
+{
+  "routes": [
+    {
+      "routePath": "/cache-test",
+      "mountPath": "/",
+      "method": "",
+      "module": [
+        "cache-test.js:onRequest"
+      ]
+    }
+  ],
+  "baseURL": "/"
+}
