@@ -116,6 +116,13 @@ Update "Using" as the system grows.
   IPv4-only. CI must use the **session-mode pooler** (`aws-0-<region>.pooler.supabase.com:5432`,
   username `postgres.<project-ref>`). The IPv4 add-on needs the paid Pro plan. Avoid the
   transaction pooler (6543): no prepared statements, which psycopg uses by default.
+- **The edge cache is per-colo, and `max-age` is exact.** Measured 19 Dec 2026 on
+  `pages.dev`: HIT with a rising `age` header to 55 s, MISS precisely at 60 s, so the
+  TTLs in `API.md` are honoured literally. But a request from one country HIT an entry
+  that a request from another MISSed seconds later — Cloudflare caches at each edge
+  location independently. **Budget accordingly: one TTL window can cost one origin read
+  per colo, not one globally.** With `/v1/quotes` at 30 s that is the multiplier on
+  Supabase's 5 GB egress, which is the binding limit.
 - **GitHub cron is best-effort.** 10–30 min delays and outright skipped firings are routine —
   hence `*/30` during market hours, not hourly, for the ≤60 min freshness goal.
 - **`exchange_calendars` only ships about a year of future sessions** (4.13 ends
