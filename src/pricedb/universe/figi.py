@@ -217,6 +217,49 @@ def resolve(
         time.sleep(_interval())
 
     _save_cache(cache)
+
+    # LSE tickers that carry a trailing dot are written by Bloomberg with a slash:
+    # BAE Systems is `BA.` on the LSE and `BA/` at OpenFIGI. Queried bare, `BA` returns
+    # no London line at all -- only Boeing's XL/E1/EU rows -- so the seed stored
+    # **Boeing's FIGI** under a slug claiming BAE Systems on XLON, while Yahoo's `BA.L`
+    # served the real BAE prices. A bare ticker that collides with a foreign company is
+    # the worst shape this can take, because it resolves confidently to the wrong thing.
+    retry = [
+        p for p in pairs
+        if cache.get(f"{p[0]}|{p[1]}", {}).get("rejected") == "no_listing_on_venue"
+        and VENUE_EXCH_CODES.get(p[1]) == frozenset({"LN"})
+    ]
+    if retry:
+        if progress:
+            print(f"  retrying {len(retry)} LSE ticker(s) in dotted form", flush=True)
+        for i in range(0, len(retry), size):
+            chunk = retry[i : i + size]
+            jobs = [
+                {"idType": "TICKER", "idValue": f"{t}/", "micCode": m} for t, m in chunk
+            ]
+            try:
+                r = requests.post(ENDPOINT, json=jobs, headers=headers, timeout=60)
+                r.raise_for_status()
+            except requests.RequestException:
+                continue
+            for (t, m), res in zip(chunk, r.json(), strict=True):
+                matches = res.get("data") or []
+                chosen, reason = pick(matches, (names or {}).get((t, m)), mic=m)
+                if not chosen:
+                    continue
+                cache[f"{t}|{m}"] = {
+                    "composite_figi": chosen.get("compositeFIGI"),
+                    "figi": chosen.get("figi"),
+                    "share_class_figi": chosen.get("shareClassFIGI"),
+                    "security_type": chosen.get("securityType"),
+                    "name": chosen.get("name"),
+                    "exch_code": chosen.get("exchCode"),
+                    "candidates": len(matches),
+                    "rejected": reason,
+                }
+            time.sleep(_interval())
+        _save_cache(cache)
+
     return {p: cache.get(f"{p[0]}|{p[1]}", {}) for p in pairs}
 
 

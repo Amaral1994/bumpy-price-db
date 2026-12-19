@@ -272,7 +272,7 @@ bbg000bmy992-xnys,BBG000BMY992,XNYS,BBG000BMY992,BBG001S5SN40,,,KR,Kroger Compan
 bbg000bqsq38-xnas,BBG000BQSQ38,XNAS,BBG000BQSQ38,BBG001S5V135,,,PAYX,Paychex Inc.,stock,US,USD,major,America/New_York,XNAS,PAYX,payx.us,sp500+ndx100
 bbg000fkjrc5-xnys,BBG000FKJRC5,XNYS,BBG000FKJRC5,BBG001S8L5H6,,,EL,Estee Lauder Companies Inc. (The),stock,US,USD,major,America/New_York,XNYS,EL,el.us,sp500+ndx100
 bbg000bbdzg3-xnys,BBG000BBDZG3,XNYS,BBG000BBDZG3,BBG001S5NJG1,,,AIG,American International Group Inc. New,stock,US,USD,major,America/New_York,XNYS,AIG,aig.us,sp500+ndx100
-bbg000btvj25-xnys,BBG000BTVJ25,XNYS,BBG000BTVJ25,BBG001S5WJS8,,,SYY,Sysco Corporation,stock,US,USD,major,America/New_York,XNYS,SYY,syy.us,sp500+ndx100
+bbg025nyz800-xnys,BBG025NYZ800,XNYS,BBG025NYZ800,BBG025NYZ837,,,SYY,Sysco Corporation,stock,US,USD,major,America/New_York,XNYS,SYY,syy.us,sp500+ndx100
 bbg000vc0t95-xnas,BBG000VC0T95,XNAS,BBG000VC0T95,BBG001T21KQ7,,,WDAY,Workday Inc.,stock,US,USD,major,America/New_York,XNAS,WDAY,wday.us,sp500+ndx100
 bbg000hcjmf9-xnys,BBG000HCJMF9,XNYS,BBG000HCJMF9,BBG001S97MM7,,,PRU,Prudential Financial Inc.,stock,US,USD,major,America/New_York,XNYS,PRU,pru.us,sp500+ndx100
 bbg000bwn2y9-xnys,BBG000BWN2Y9,XNYS,BBG000BWN2Y9,BBG001SB1GG8,,,FIX,Comfort Systems USA Inc.,stock,US,USD,major,America/New_York,XNYS,FIX,fix.us,sp500+ndx100
@@ -630,7 +630,7 @@ bbg000bhxcg9-xlis,BBG000BHXCG9,XLIS,BBG000BHXD13,BBG001S774J5,,,SON,Sonae,stock,
 bbg000fcm1n4-xlis,BBG000FCM1N4,XLIS,BBG000FCM216,BBG001S5Q1T3,,,NVG,The Navigator Company,stock,PT,EUR,major,Europe/Lisbon,XLIS,NVG.LS,nvg.pt,psi
 bbg000bzz7w0-xlon,BBG000BZZ7W0,XLON,BBG000BZZ876,BBG001S7L828,,,III,3i,stock,GB,GBP,minor,Europe/London,XLON,III.L,iii.uk,ftse100
 bbg000n2bz81-xlon,BBG000N2BZ81,XLON,BBG000N2C023,BBG001SGL070,,,ABDN,Aberdeen Group,stock,GB,GBP,minor,Europe/London,XLON,ABDN.L,abdn.uk,ftse100
-bbg000n7qpz6-xlon,BBG000N7QPZ6,XLON,BBG000N7QXG0,BBG001S5ND74,,,ADM,Admiral Group,stock,GB,GBP,minor,Europe/London,XLON,ADM.L,adm.uk,ftse100
+bbg000pg2g17-xlon,BBG000PG2G17,XLON,BBG000PG2GZ0,BBG001SLBF22,,,ADM,Admiral Group,stock,GB,GBP,minor,Europe/London,XLON,ADM.L,adm.uk,ftse100
 bbg00mcfh5x8-xlon,BBG00MCFH5X8,XLON,BBG00PBWXCZ0,BBG00MCFH5Y7,,,AAF,Airtel Africa,stock,GB,GBP,minor,Europe/London,XLON,AAF.L,aaf.uk,ftse100
 bbg000bwf7c1-xlon,BBG000BWF7C1,XLON,BBG000BWF7M0,BBG001S5Z1X8,,,AAL,Anglo American plc,stock,GB,GBP,minor,Europe/London,XLON,AAL.L,aal.uk,ftse100
 bbg000bd4s48-xlon,BBG000BD4S48,XLON,BBG000BD4SC9,BBG001S612G0,,,ANTO,Antofagasta plc,stock,GB,GBP,minor,Europe/London,XLON,ANTO.L,anto.uk,ftse100
@@ -638,7 +638,7 @@ bbg000bd3rv1-xlon,BBG000BD3RV1,XLON,BBG000BD3SC0,BBG001S60Z87,,,ABF,Associated B
 bbg000c0ygb0-xlon,BBG000C0YGB0,XLON,BBG000C0YGH4,BBG001SCNW31,,,AZN,AstraZeneca,stock,GB,GBP,minor,Europe/London,XLON,AZN.L,azn.uk,ftse100
 bbg0086lkmf2-xlon,BBG0086LKMF2,XLON,BBG0086LKMG1,BBG0086LKMK6,,,AUTO,Autotrader Group,stock,GB,GBP,minor,Europe/London,XLON,AUTO.L,auto.uk,ftse100
 bbg000bqnkm5-xlon,BBG000BQNKM5,XLON,BBG000BQNKS9,BBG001S6L287,,,BAB,Babcock International,stock,GB,GBP,minor,Europe/London,XLON,BAB.L,bab.uk,ftse100
-bbg000n9vpv0-xlon,BBG000N9VPV0,XLON,BBG000N9WY59,BBG001S5P0V3,,,BA,BAE Systems,stock,GB,GBP,minor,Europe/London,XLON,BA.L,ba.uk,ftse100
+bbg000bd5t18-xlon,BBG000BD5T18,XLON,BBG000BD5TW4,BBG001S615R1,,,BA,BAE Systems,stock,GB,GBP,minor,Europe/London,XLON,BA.L,ba.uk,ftse100
 bbg000c4k9s5-xlon,BBG000C4K9S5,XLON,BBG000C4KB46,BBG001SD5WG5,,,BBY,Balfour Beatty,stock,GB,GBP,minor,Europe/London,XLON,BBY.L,bby.uk,ftse100
 bbg000c04cz6-xlon,BBG000C04CZ6,XLON,BBG000C04D57,BBG001S61626,,,BARC,Barclays,stock,GB,GBP,minor,Europe/London,XLON,BARC.L,barc.uk,ftse100
 bbg000bd6cz7-xlon,BBG000BD6CZ7,XLON,BBG000BD6DG6,BBG001S617B4,,,BTRW,Barratt Redrow,stock,GB,GBP,minor,Europe/London,XLON,BTRW.L,btrw.uk,ftse100
@@ -658,7 +658,7 @@ bbg000bs6936-xlon,BBG000BS6936,XLON,BBG000BS69D5,BBG001S6TB61,,,DGE,Diageo,stock
 bbg000bdff99-xlon,BBG000BDFF99,XLON,BBG000BDFG24,BBG001S61SP3,,,DPLM,Diploma,stock,GB,GBP,minor,Europe/London,XLON,DPLM.L,dplm.uk,ftse100
 bbg000cmy116-xlon,BBG000CMY116,XLON,BBG000CMY198,BBG001SGFMC3,,,EZJ,EasyJet,stock,GB,GBP,minor,Europe/London,XLON,EZJ.L,ezj.uk,ftse100
 bbg000fbclz0-xlon,BBG000FBCLZ0,XLON,BBG000FBCMD2,BBG001SCNVC3,,,EXPN,Experian,stock,GB,GBP,minor,Europe/London,XLON,EXPN.L,expn.uk,ftse100
-bbg000v9wj53-xlon,BBG000V9WJ53,XLON,BBG000V9WNJ9,BBG001STFFC0,,,FRES,Fresnillo plc,stock,GB,GBP,minor,Europe/London,XLON,FRES.L,fres.uk,ftse100
+bbg000vh0t67-xlon,BBG000VH0T67,XLON,BBG000VH0TC0,BBG001STFFC0,,,FRES,Fresnillo plc,stock,GB,GBP,minor,Europe/London,XLON,FRES.L,fres.uk,ftse100
 bbg000dmjhd4-xlon,BBG000DMJHD4,XLON,BBG000DMJJ77,BBG001S89BD1,,,GAW,Games Workshop,stock,GB,GBP,minor,Europe/London,XLON,GAW.L,gaw.uk,ftse100
 bbg001mm1kt7-xlon,BBG001MM1KT7,XLON,BBG001MM1KV4,BBG001SDK0P8,,,GLEN,Glencore,stock,GB,GBP,minor,Europe/London,XLON,GLEN.L,glen.uk,ftse100
 bbg000ct5g92-xlon,BBG000CT5G92,XLON,BBG000CT5GJ1,BBG001SGNPK8,,,GSK,GSK plc,stock,GB,GBP,minor,Europe/London,XLON,GSK.L,gsk.uk,ftse100
@@ -903,13 +903,13 @@ bbg000f45y40-xetr,BBG000F45Y40,XETR,BBG000F45ZD7,BBG001SFSQW0,,,UTDI,United Inte
 bbg000blcj23-xetr,BBG000BLCJ23,XETR,BBG000BLCKT1,BBG001S6K2G9,,,WCH,Wacker Chemie,stock,DE,EUR,major,Europe/Berlin,XETR,WCH.DE,wch.de,mdax
 bbg000c7ym13-xlon,BBG000C7YM13,XLON,BBG000C7ZNX5,BBG001SFVSP0,,,FOUR,4imprint,stock,GB,GBP,minor,Europe/London,XLON,FOUR.L,four.uk,ftse250
 bbg000bd3zs7-xlon,BBG000BD3ZS7,XLON,BBG000BD4012,BBG001S610F5,,,AEP,AEP Plantations,stock,GB,GBP,minor,Europe/London,XLON,AEP.L,aep.uk,ftse250
-bbg000fvt351-xlon,BBG000FVT351,XLON,BBG000FVT9L0,BBG001S7Q7X1,,,ALFA,Alfa Financial Software,stock,GB,GBP,minor,Europe/London,XLON,ALFA.L,alfa.uk,ftse250
+bbg00gnn1mp1-xlon,BBG00GNN1MP1,XLON,BBG00GNN1MQ0,BBG00GNN1MT7,,,ALFA,Alfa Financial Software,stock,GB,GBP,minor,Europe/London,XLON,ALFA.L,alfa.uk,ftse250
 bbg00wbntp81-xlon,BBG00WBNTP81,XLON,BBG00WBNTP90,BBG00GMD55V0,,,AMRQ,Amaroq,stock,GB,GBP,minor,Europe/London,XLON,AMRQ.L,amrq.uk,ftse250
 bbg01kq6bqf6-xlon,BBG01KQ6BQF6,XLON,BBG01Q6SCRV6,BBG01KQ6BQG5,,,APN,Applied Nutrition,stock,GB,GBP,minor,Europe/London,XLON,APN.L,apn.uk,ftse250
 bbg000bqy715-xlon,BBG000BQY715,XLON,BBG000BQY7Z8,BBG001SGLYM9,,,ASHM,Ashmore Group,stock,GB,GBP,minor,Europe/London,XLON,ASHM.L,ashm.uk,ftse250
-bbg000cg5ty4-xlon,BBG000CG5TY4,XLON,BBG000CG7146,BBG001SCV7W5,,,ASC,ASOS,stock,GB,GBP,minor,Europe/London,XLON,ASC.L,asc.uk,ftse250
+bbg000kl72y1-xlon,BBG000KL72Y1,XLON,BBG000KL73H8,BBG001SJNFF0,,,ASC,ASOS,stock,GB,GBP,minor,Europe/London,XLON,ASC.L,asc.uk,ftse250
 bbg000g21fw7-xlon,BBG000G21FW7,XLON,BBG000G22HZ9,BBG001SBX728,,,ATYM,Atalaya Mining,stock,GB,GBP,minor,Europe/London,XLON,ATYM.L,atym.uk,ftse250
-bbg000rw6m40-xlon,BBG000RW6M40,XLON,BBG000RW6QK3,BBG001SFWYW8,,,ATG,Auction Technology Group,stock,GB,GBP,minor,Europe/London,XLON,ATG.L,atg.uk,ftse250
+bbg00z9b8bh7-xlon,BBG00Z9B8BH7,XLON,BBG00Z9B8BJ5,BBG00Z9B8BM1,,,ATG,Auction Technology Group,stock,GB,GBP,minor,Europe/London,XLON,ATG.L,atg.uk,ftse250
 bbg000bd5ht4-xlon,BBG000BD5HT4,XLON,BBG000BD5J65,BBG001S61564,,,AVON,Avon Technologies,stock,GB,GBP,minor,Europe/London,XLON,AVON.L,avon.uk,ftse250
 bbg006k4w6m2-xlon,BBG006K4W6M2,XLON,BBG006K4W740,BBG006K4W6N1,,,BME,B&M,stock,GB,GBP,minor,Europe/London,XLON,BME.L,bme.uk,ftse250
 bbg011dv4jq9-xlon,BBG011DV4JQ9,XLON,BBG011DV4N62,BBG011DV4JS7,,,BCG,Baltic Classifieds,stock,GB,GBP,minor,Europe/London,XLON,BCG.L,bcg.uk,ftse250
@@ -933,7 +933,7 @@ bbg000bd7jf3-xlon,BBG000BD7JF3,XLON,BBG000BD7JX3,BBG001S61BR8,,,COA,Coats Group,
 bbg000bdcc80-xlon,BBG000BDCC80,XLON,BBG000BDCD60,BBG001S61MW8,,,COST,Costain Group,stock,GB,GBP,minor,Europe/London,XLON,COST.L,cost.uk,ftse250
 bbg000bddcf1-xlon,BBG000BDDCF1,XLON,BBG000BDDCT6,BBG001S61QL1,,,CWK,Cranswick,stock,GB,GBP,minor,Europe/London,XLON,CWK.L,cwk.uk,ftse250
 bbg000q94zv5-xlon,BBG000Q94ZV5,XLON,BBG000Q950P8,BBG001T6QPM4,,,CURY,Currys,stock,GB,GBP,minor,Europe/London,XLON,CURY.L,cury.uk,ftse250
-bbg000pzmzr3-xlon,BBG000PZMZR3,XLON,BBG000PZN3B0,BBG001SRKMN1,,,CVSG,CVS Group,stock,GB,GBP,minor,Europe/London,XLON,CVSG.L,cvsg.uk,ftse250
+bbg000thq0y4-xlon,BBG000THQ0Y4,XLON,BBG000THQ163,BBG001SRKMN1,,,CVSG,CVS Group,stock,GB,GBP,minor,Europe/London,XLON,CVSG.L,cvsg.uk,ftse250
 bbg000bdftt7-xlon,BBG000BDFTT7,XLON,BBG000BDFV58,BBG001S61TR9,,,DLN,Derwent London,stock,GB,GBP,minor,Europe/London,XLON,DLN.L,dln.uk,ftse250
 bbg000bf7hk6-xlon,BBG000BF7HK6,XLON,BBG000BF7HX2,BBG001S63TV2,,,DSCV,discoverIE,stock,GB,GBP,minor,Europe/London,XLON,DSCV.L,dscv.uk,ftse250
 bbg000bmqrh2-xlon,BBG000BMQRH2,XLON,BBG000BMQRR1,BBG001SDJC38,,,DOM,Domino's Pizza,stock,GB,GBP,minor,Europe/London,XLON,DOM.L,dom.uk,ftse250
@@ -944,14 +944,14 @@ bbg000bv1fv9-xlon,BBG000BV1FV9,XLON,BBG000BV1G29,BBG001S7MRN2,,,ELM,Elementis,st
 bbg00k4llfy0-xlon,BBG00K4LLFY0,XLON,BBG00K4LLFZ9,BBG00K4LLG23,,,ENOG,Energean,stock,GB,GBP,minor,Europe/London,XLON,ENOG.L,enog.uk,ftse250
 bbg000qf8xr7-xlon,BBG000QF8XR7,XLON,BBG000QF8Y31,BBG001T6XGX4,,,ENQ,EnQuest,stock,GB,GBP,minor,Europe/London,XLON,ENQ.L,enq.uk,ftse250
 bbg000mppcp8-xlon,BBG000MPPCP8,XLON,BBG000MPPD67,BBG001SGZDS4,,,ENT,Entain,stock,GB,GBP,minor,Europe/London,XLON,ENT.L,ent.uk,ftse250
-bbg003p7wfc8-xlon,BBG003P7WFC8,XLON,BBG003P7WFD7,BBG001S8SJC4,,,EWG,Eurowag,etf,GB,GBP,minor,Europe/London,XLON,EWG.L,ewg.uk,ftse250
+bbg012v9mkq3-xlon,BBG012V9MKQ3,XLON,BBG012V9MKR2,BBG012V9ML54,,,EWG,Eurowag,stock,GB,GBP,minor,Europe/London,XLON,EWG.L,ewg.uk,ftse250
 bbg000jndvb3-xlon,BBG000JNDVB3,XLON,BBG000JNDVL2,BBG001SBH628,,,FGP,FirstGroup,stock,GB,GBP,minor,Europe/London,XLON,FGP.L,fgp.uk,ftse250
-bbg000j2rz16-xlon,BBG000J2RZ16,XLON,BBG000J2S5S2,BBG001SFZ7Y2,,,FSG,Foresight Group,stock,GB,GBP,minor,Europe/London,XLON,FSG.L,fsg.uk,ftse250
+bbg00yv5kwj6-xlon,BBG00YV5KWJ6,XLON,BBG00YV5KWK4,BBG00YV5KWN1,,,FSG,Foresight Group,stock,GB,GBP,minor,Europe/London,XLON,FSG.L,fsg.uk,ftse250
 bbg000dpm8q9-xlon,BBG000DPM8Q9,XLON,BBG000DPM932,BBG001SMQ474,,,FRAS,Frasers Group,stock,GB,GBP,minor,Europe/London,XLON,FRAS.L,fras.uk,ftse250
 bbg00lwm8028-xlon,BBG00LWM8028,XLON,BBG00LWM8037,BBG00LWM8064,,,FCH,Funding Circle,stock,GB,GBP,minor,Europe/London,XLON,FCH.L,fch.uk,ftse250
 bbg00r1vp3n1-xlon,BBG00R1VP3N1,XLON,BBG00R233R62,BBG00R1VP3P9,,,GFRD,Galliford Try,stock,GB,GBP,minor,Europe/London,XLON,GFRD.L,gfrd.uk,ftse250
 bbg0078yts26-xlon,BBG0078YTS26,XLON,BBG0078YTS35,BBG0078YTS62,,,GAMA,Gamma Communications,stock,GB,GBP,minor,Europe/London,XLON,GAMA.L,gama.uk,ftse250
-bbg000jg0636-xlon,BBG000JG0636,XLON,BBG000JG1DH5,BBG001SCV1W8,,,GEN,Genuit Group,stock,GB,GBP,minor,Europe/London,XLON,GEN.L,gen.uk,ftse250
+bbg00662xl84-xlon,BBG00662XL84,XLON,BBG00662XLF6,BBG00662XL75,,,GEN,Genuit Group,stock,GB,GBP,minor,Europe/London,XLON,GEN.L,gen.uk,ftse250
 bbg000ctmkk1-xlon,BBG000CTMKK1,XLON,BBG000CTMKX7,BBG001SFLP31,,,GNS,Genus,stock,GB,GBP,minor,Europe/London,XLON,GNS.L,gns.uk,ftse250
 bbg000bz5tn5-xlon,BBG000BZ5TN5,XLON,BBG000BZ5TZ2,BBG001SFKH49,,,DATA,GlobalData,stock,GB,GBP,minor,Europe/London,XLON,DATA.L,data.uk,ftse250
 bbg000bdjs97-xlon,BBG000BDJS97,XLON,BBG000BDJSS6,BBG001S622W1,,,GDWN,Goodwin,stock,GB,GBP,minor,Europe/London,XLON,GDWN.L,gdwn.uk,ftse250
@@ -1011,7 +1011,7 @@ bbg0060mbr69-xlon,BBG0060MBR69,XLON,BBG0060MBRK3,BBG0060MBR78,,,PETS,Pets at Hom
 bbg000n57q34-xlon,BBG000N57Q34,XLON,BBG000N57QP0,BBG001SQJ972,,,PTEC,Playtech,stock,GB,GBP,minor,Europe/London,XLON,PTEC.L,ptec.uk,ftse250
 bbg004v7d7p4-xlon,BBG004V7D7P4,XLON,BBG004V7D7S1,BBG004V7D7Q3,,,PLUS,Plus500,stock,GB,GBP,minor,Europe/London,XLON,PLUS.L,plus.uk,ftse250
 bbg01l5fpn32-xlon,BBG01L5FPN32,XLON,BBG01L5FPN41,BBG01L5FPN87,,,POLN,Pollen Street Group,stock,GB,GBP,minor,Europe/London,XLON,POLN.L,poln.uk,ftse250
-bbg000pzfgx6-xlon,BBG000PZFGX6,XLON,BBG000PZFM18,BBG001SRKGM5,,,PPH,PPHE Hotel Group,stock,GB,GBP,minor,Europe/London,XLON,PPH.L,pph.uk,ftse250
+bbg000q8f907-xlon,BBG000Q8F907,XLON,BBG000Q8F9B5,BBG001SRKGM5,,,PPH,PPHE Hotel Group,stock,GB,GBP,minor,Europe/London,XLON,PPH.L,pph.uk,ftse250
 bbg000c0n296-xlon,BBG000C0N296,XLON,BBG000C0N2L2,BBG001SD3N95,,,PFD,Premier Foods,stock,GB,GBP,minor,Europe/London,XLON,PFD.L,pfd.uk,ftse250
 bbg000gf2l63-xlon,BBG000GF2L63,XLON,BBG000GF2LQ1,BBG001S8V371,,,PHP,Primary Health Properties,stock,GB,GBP,minor,Europe/London,XLON,PHP.L,php.uk,ftse250
 bbg000c3wgz0-xlon,BBG000C3WGZ0,XLON,BBG01Y38GLB7,BBG001SBXMJ7,,,PRN,Princes Group,stock,GB,GBP,minor,Europe/London,XLON,PRN.L,prn.uk,ftse250
@@ -1022,7 +1022,7 @@ bbg000bdbwx9-xlon,BBG000BDBWX9,XLON,BBG000BDBX85,BBG001S61MB1,,,RAT,Rathbones,st
 bbg000bdztq8-xlon,BBG000BDZTQ8,XLON,BBG000BDZV65,BBG001S634S1,,,RSW,Renishaw,stock,GB,GBP,minor,Europe/London,XLON,RSW.L,rsw.uk,ftse250
 bbg00j34x090-xlon,BBG00J34X090,XLON,BBG00J34X0B7,BBG00J34X0F3,,,RHIM,RHI Magnesita,stock,GB,GBP,minor,Europe/London,XLON,RHIM.L,rhim.uk,ftse250
 bbg000dd5ws0-xlon,BBG000DD5WS0,XLON,BBG000DD5X08,BBG001SKHV14,,,RMV,Rightmove,stock,GB,GBP,minor,Europe/London,XLON,RMV.L,rmv.uk,ftse250
-bbg000rhc0w3-xlon,BBG000RHC0W3,XLON,BBG000RHC507,BBG001SG80W7,,,ROSE,Rosebank Industries,stock,GB,GBP,minor,Europe/London,XLON,ROSE.L,rose.uk,ftse250
+bbg01nkwnqk0-xlon,BBG01NKWNQK0,XLON,BBG01NKWNQL9,BBG01NKWNR00,,,ROSE,Rosebank Industries,stock,GB,GBP,minor,Europe/London,XLON,ROSE.L,rose.uk,ftse250
 bbg000bdzhl9-xlon,BBG000BDZHL9,XLON,BBG000BDZHT1,BBG001S63410,,,ROR,Rotork,stock,GB,GBP,minor,Europe/London,XLON,ROR.L,ror.uk,ftse250
 bbg000bdg288-xlon,BBG000BDG288,XLON,BBG000BDG2R7,BBG001S61V67,,,RS1,RS Group,stock,GB,GBP,minor,Europe/London,XLON,RS1.L,rs1.uk,ftse250
 bbg000r0nlk5-xlon,BBG000R0NLK5,XLON,BBG000R0NLV3,BBG001SR3879,,,SAFE,Safestore,stock,GB,GBP,minor,Europe/London,XLON,SAFE.L,safe.uk,ftse250
@@ -1030,7 +1030,7 @@ bbg000t0dsh3-xlon,BBG000T0DSH3,XLON,BBG006K57CX2,BBG001SYRLX0,,,SAGA,Saga,stock,
 bbg000bf7w87-xlon,BBG000BF7W87,XLON,BBG000BF7WL2,BBG001S63X52,,,SVS,Savills,stock,GB,GBP,minor,Europe/London,XLON,SVS.L,svs.uk,ftse250
 bbg011kcm0p5-xlon,BBG011KCM0P5,XLON,BBG011KCM0Q4,BBG011KCM0T1,,,SSIT,Seraphim Space Investment Trust,stock,GB,GBP,minor,Europe/London,XLON,SSIT.L,ssit.uk,ftse250
 bbg000bf2m20-xlon,BBG000BF2M20,XLON,BBG000BF2MT1,BBG001S63CT2,,,SRP,Serco,stock,GB,GBP,minor,Europe/London,XLON,SRP.L,srp.uk,ftse250
-bbg000bm9bb2-xlon,BBG000BM9BB2,XLON,BBG000BM9HY4,BBG001SPG7N3,,,SHC,Shaftesbury Capital,etf,GB,GBP,minor,Europe/London,XLON,SHC.L,shc.uk,ftse250
+bbg000qgzph3-xlon,BBG000QGZPH3,XLON,BBG000QGZPQ3,BBG001T6ZLQ9,,,SHC,Shaftesbury Capital,stock,GB,GBP,minor,Europe/London,XLON,SHC.L,shc.uk,ftse250
 bbg01xx5qdk9-xlon,BBG01XX5QDK9,XLON,BBG01XX5QDL8,BBG01XX5QDP4,,,SHAW,Shawbrook Bank,stock,GB,GBP,minor,Europe/London,XLON,SHAW.L,shaw.uk,ftse250
 bbg000r67h74-xlon,BBG000R67H74,XLON,BBG000R67HR2,BBG001ST63J0,,,SRE,Sirius Real Estate,stock,GB,GBP,minor,Europe/London,XLON,SRE.L,sre.uk,ftse250
 bbg0018dxtg3-xlon,BBG0018DXTG3,XLON,BBG00B8F59B6,BBG001TD1C90,,,SCT,Softcat,stock,GB,GBP,minor,Europe/London,XLON,SCT.L,sct.uk,ftse250
@@ -1042,7 +1042,7 @@ bbg00dkcmql7-xlon,BBG00DKCMQL7,XLON,BBG00DKCMQN5,BBG00DKCMQM6,,,TBCG,TBC Bank,st
 bbg000cwmdk0-xlon,BBG000CWMDK0,XLON,BBG000CWNGD0,BBG001SFPZG1,,,TEP,Telecom Plus,stock,GB,GBP,minor,Europe/London,XLON,TEP.L,tep.uk,ftse250
 bbg0014nfld5-xlon,BBG0014NFLD5,XLON,BBG00X3J13L1,BBG001TBB776,,,THG,THG,stock,GB,GBP,minor,Europe/London,XLON,THG.L,thg.uk,ftse250
 bbg00yxvp5l8-xlon,BBG00YXVP5L8,XLON,BBG00ZGF34H1,BBG00YXVP5M7,,,TCAP,TP ICAP,stock,GB,GBP,minor,Europe/London,XLON,TCAP.L,tcap.uk,ftse250
-bbg000jfyn07-xlon,BBG000JFYN07,XLON,BBG000JFYW16,BBG001S61HJ4,,,TRN,Trainline,stock,GB,GBP,minor,Europe/London,XLON,TRN.L,trn.uk,ftse250
+bbg007vldmr1-xlon,BBG007VLDMR1,XLON,BBG007VLDMS0,BBG007VLDMW5,,,TRN,Trainline,stock,GB,GBP,minor,Europe/London,XLON,TRN.L,trn.uk,ftse250
 bbg000bfd9s9-xlon,BBG000BFD9S9,XLON,BBG000BFDB86,BBG001S652J3,,,TPK,Travis Perkins,stock,GB,GBP,minor,Europe/London,XLON,TPK.L,tpk.uk,ftse250
 bbg00zh8rf12-xlon,BBG00ZH8RF12,XLON,BBG00ZH8RF21,BBG00ZH8RF58,,,TRST,Trustpilot,stock,GB,GBP,minor,Europe/London,XLON,TRST.L,trst.uk,ftse250
 bbg000bwq506-xlon,BBG000BWQ506,XLON,BBG000BWQ5J6,BBG001SCTPK1,,,UTG,Unite Group,stock,GB,GBP,minor,Europe/London,XLON,UTG.L,utg.uk,ftse250
