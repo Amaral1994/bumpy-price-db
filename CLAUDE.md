@@ -240,6 +240,18 @@ Update "Using" as the system grows.
   maximum: on a market holiday the batch maximum makes every symbol on the shut venue
   look stale and retries the lot to recover nothing. It must also mean *closed*, not
   *latest*, or the 12:00 UTC pass expects an in-progress session and retries all of Europe.
+- **OpenFIGI's `micCode` does not restrict results to that venue.** Measured 19 Dec
+  2026: ticker `EWG` with `micCode: XLON` returns four rows — three iShares MSCI Germany
+  ETF lines on exchCodes `EU`/`XL`/`E1` and, **fourth**, Eurowag Group on `LN`. `ULVR`
+  returns four Unilever lines across `LN`/`XL`/`E1`/`EU`. So `data[0]` is "first match",
+  and the venue's own listing is not reliably first — the generator stored a different
+  company's FIGI for 11 XLON rows this way. **"First match wins" is exactly how
+  `yfinance.isin` fails**, documented here already and then repeated against a different
+  provider; the lesson did not transfer because it was filed under one provider's name
+  rather than as a property of search endpoints. Disambiguate with an independent
+  signal — `figi.pick` scores the candidate's name against the constituent-list name —
+  and resolve to **nothing** rather than to a guess, because `slug` is immutable.
+  A single candidate needs no discriminator; a choice always does.
 - **`yfinance.isin` is poison — never use it.** Measured 5 Dec 2026: 27% coverage, and three of
   four non-US "hits" were check-digit-*valid* ISINs for unrelated securities (ASML.AS → an
   Argentine ISIN, LVMH and ING → Canadian ones, ENI.MI → malformed). It is a fuzzy Yahoo symbol
@@ -400,9 +412,37 @@ progresses and a schedule firing ahead of the backfill does nothing. Verified 18
       on the strength of 13 instruments out of 342 — see the `market_freshness` item
       below. Verify a catch-up by paging `/v1/instruments?exchange=` per venue, never
       by the health summary, until that view is fixed.
-- [ ] **The two mistyped XLON rows.** `EWG.L` and `SHC.L` are FTSE 250 ordinary shares
-      typed `etf` in the seed. Prices and units are correct; only the `type` filter on
-      `/v1/instruments` is wrong.
+- [ ] **Eleven XLON rows carry another company's FIGI.** The "two mistyped XLON rows"
+      item was wrong about what was broken. `type: etf` is *correct* for the FIGI stored
+      against `EWG` and `SHC` — the FIGI really is an ETF's. The **identity** is wrong,
+      and a full audit of all 1,646 rows on 19 Dec 2026 found 11 such rows, every one on
+      XLON. Nine were invisible because their `type` happened to be right:
+
+      | symbol | seed name | the stored FIGI actually names |
+      |---|---|---|
+      | ADM | Admiral Group | Archer-Daniels-Midland |
+      | ALFA | Alfa Financial Software | Alfa Laval AB |
+      | ASC | ASOS | ABG Sundal Collier |
+      | ATG | Auction Technology Group | ATM Grupa SA |
+      | EWG | Eurowag | iShares MSCI Germany ETF |
+      | FSG | Foresight Group | Fabryka Sprzetu i Narzedzi |
+      | GEN | Genuit Group | Genmab A/S |
+      | ROSE | Rosebank Industries | Rose Petroleum |
+      | SHC | Shaftesbury Capital | Amundi CAC 40 Daily -1x Inverse |
+      | TRN | Trainline | Terna SpA |
+      | UTG | Unite Group | (FIGI resolves to nothing) |
+
+      **The prices are right**; Yahoo's `ADM.L` is Admiral. So nothing the app renders
+      today is wrong. The danger is rule 4's whole purpose: swapping in a licensed
+      provider keyed on FIGI would fetch **Archer-Daniels-Midland's** prices for a slug
+      the app shows as Admiral Group. `share_class_figi` also links these 11 to the
+      wrong company's cross-listings.
+
+      Generator fixed (`figi.pick`); the seeded rows are not. Correcting them means new
+      slugs — `slug` is immutable (rule 4) — so: re-seed the 11, back-fill the new slugs
+      (~1 min for 11), `loaddb`, deactivate the old rows, delete the 11 old R2 prefixes.
+      No slug collisions; the full list with corrected FIGIs is `seed/wrong_identity.csv`.
+      **Cheapest now**: 11 rows and ~4 MB today, against a silent wrong-security swap later.
 - [x] **Keep precomputing the currency variants — decided 19 Dec 2026.** Revisit only if
       storage becomes binding, and it is nowhere near: measured per-asset cost is
       **65.5 bytes/row across all variants**, 0.427 MB per stock and 0.194 MB per ETF
