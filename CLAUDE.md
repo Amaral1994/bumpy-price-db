@@ -221,6 +221,25 @@ Update "Using" as the system grows.
 - **yfinance 429s are mostly fingerprinting, not volume.** Pin yfinance ≥1.8.0 with curl_cffi
   ≥0.17 (Chrome impersonation) rather than over-engineering rate-limit avoidance. Keep jittered
   backoff anyway.
+- **Yahoo publishes a Xetra ETF's row before it publishes that row's close.** Measured
+  19 Dec 2026 on CEBL.DE and XEON.DE: the 18 Dec row carries `Open` 237.40 and `Volume`
+  20,514 with **`Close` and `Adj Close` both NaN**, while the four preceding sessions all
+  have closes. Rule 6 drops the row, correctly, and the 5-day window picks it up once the
+  close lands. So the "European venues lag a session" symptom is a real publication delay
+  with a precise mechanism, and the pipeline was right the whole time — it simply could
+  not *report* it. **`max(frame.index).date()` is not evidence that a close exists**: the
+  row appears first. Checking the index rather than the value is what produced a bogus
+  "the data is there on 8 of 8 calls" reading, the same mistake as trusting
+  `yf.download`'s index to prove a symbol was present.
+- **A short series is a failure mode; an empty one is the rare case.** `get_daily_window`
+  retried only symbols with *zero* bars until 19 Dec 2026, so 251 Xetra ETFs took a stale
+  series from a run that reported `fetched 1646/1646` and `ok 1646, failed 0`. The retry
+  set now also covers any symbol ending before its venue's last **closed** session, and a
+  survivor is logged and counted in `symbols_behind_venue_close` instead of passing as
+  success. The reference must be per venue (`eod.last_closed_session`), not the batch
+  maximum: on a market holiday the batch maximum makes every symbol on the shut venue
+  look stale and retries the lot to recover nothing. It must also mean *closed*, not
+  *latest*, or the 12:00 UTC pass expects an in-progress session and retries all of Europe.
 - **`yfinance.isin` is poison — never use it.** Measured 5 Dec 2026: 27% coverage, and three of
   four non-US "hits" were check-digit-*valid* ISINs for unrelated securities (ASML.AS → an
   Argentine ISIN, LVMH and ING → Canadian ones, ENI.MI → malformed). It is a fuzzy Yahoo symbol
@@ -369,16 +388,18 @@ progresses and a schedule firing ahead of the backfill does nothing. Verified 18
       A reload clears an instrument's *unresolved* flags first, since `data_flags` has no
       natural key; anything marked resolved survives.
 - [x] **Scale the backfill to the full universe.** Done 19 Dec 2026: 1,646/1,646.
-- [ ] **European venues lag by a session, and it is a publication delay, not a bug.**
-      Investigated 19 Dec. Yahoo had not published Friday's European closes when EOD
-      fetched at **07:28 UTC**; a direct `Ticker.history` and the job's own
-      `get_daily_window` both returned 18 Dec for SAP.DE, ULVR.L, NESN.SW, AD.AS, OR.PA,
-      NOVO-B.CO and ERIC-B.ST by **10:40**. So the code is right and the schedule was
-      early — hence the `0 12 * * 2-6` catch-up. **The real count was far worse than
-      `/v1/health` reported: 773 of 1,646 instruments were a session behind, not the
-      ~320 in six venues.** XETR read "18 Dec" on the strength of 13 instruments out of
-      342. Verify a catch-up by paging `/v1/instruments?exchange=` per venue, never by
-      the health summary, until the view below is fixed.
+- [x] **European venues lag by a session — root-caused 19 Dec 2026.** It is a
+      publication delay, and the mechanism is now exact: Yahoo emits the session's row
+      with `Open` and `Volume` but a **NaN close**, which rule 6 correctly drops (see
+      gotchas). Not a code defect. The real defect was that nothing *reported* it —
+      fixed by retrying short series, not just empty ones, and by
+      `symbols_behind_venue_close` in the run summary. The 12:00 UTC catch-up and the
+      5-day window do the recovering.
+      **`/v1/health` undercounted it badly: 773 of 1,646 instruments were a session
+      behind, not the ~320 in six venues that the summary showed.** XETR read "18 Dec"
+      on the strength of 13 instruments out of 342 — see the `market_freshness` item
+      below. Verify a catch-up by paging `/v1/instruments?exchange=` per venue, never
+      by the health summary, until that view is fixed.
 - [ ] **The two mistyped XLON rows.** `EWG.L` and `SHC.L` are FTSE 250 ordinary shares
       typed `etf` in the seed. Prices and units are correct; only the `type` filter on
       `/v1/instruments` is wrong.

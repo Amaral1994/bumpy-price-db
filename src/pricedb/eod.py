@@ -119,6 +119,36 @@ def _gunzip(body: bytes | None) -> bytes:
     return gzip.decompress(body) if body else b""
 
 
+def last_closed_session(calendar: str | None, now: datetime) -> date | None:
+    """The last session `calendar` has finished trading, or None when unknown.
+
+    This is the reference a stale series is measured against, and it deliberately means
+    *closed*, not merely *latest*: a session still in progress is one whose bar
+    `drop_unfinished_sessions` would discard anyway, so expecting it would make every
+    European instrument look stale on the 12:00 UTC pass and retry the whole venue.
+
+    None means "no opinion" -- an unknown or missing calendar falls back to the newest
+    date in the batch, exactly as `venue_is_open` returns None rather than False. Over-
+    retrying costs one fetch; a wrong "up to date" hides a stale instrument for a day.
+    """
+    if not calendar:
+        return None
+    try:
+        import exchange_calendars as xcals
+
+        cal = xcals.get_calendar(calendar)
+        # 14 days spans any national holiday run without scanning the whole calendar.
+        sessions = cal.sessions_in_range(
+            (now.date() - timedelta(days=14)).isoformat(), now.date().isoformat()
+        )
+        for session in reversed(list(sessions)):
+            if cal.closes.loc[session] <= now:
+                return session.date()
+    except Exception:  # noqa: BLE001 - unknown code, or sessions not loaded for this date
+        return None
+    return None
+
+
 def drop_unfinished_sessions(
     bars: list[DailyBar], calendar: str | None, *, now: datetime,
 ) -> tuple[list[DailyBar], int]:
@@ -290,9 +320,35 @@ def run(
           + ("  [DRY RUN]" if dry_run else ""))
 
     source = YahooSource()
-    window = source.get_daily_window([r["yahoo_symbol"] for r in rows], start=start, end=end)
+    # One calendar lookup per venue, not per instrument: 1,646 rows share 15 calendars.
+    now = datetime.now(UTC)
+    per_calendar = {
+        cal: last_closed_session(cal, now)
+        for cal in {r.get("calendar") or "" for r in rows}
+    }
+    expected_last = {
+        r["yahoo_symbol"]: per_calendar.get(r.get("calendar") or "")
+        for r in rows
+    }
+    expected_last = {k: v for k, v in expected_last.items() if v is not None}
+    window = source.get_daily_window(
+        [r["yahoo_symbol"] for r in rows], start=start, end=end,
+        expected_last=expected_last,
+    )
     fetched = sum(1 for v in window.values() if v)
     print(f"  fetched {fetched}/{len(rows)} symbols")
+    behind = [
+        r["yahoo_symbol"] for r in rows
+        if (want := expected_last.get(r["yahoo_symbol"]))
+        and (bars := window.get(r["yahoo_symbol"]))
+        and max(b.trade_date for b in bars) < want
+    ]
+    if behind:
+        # Survived its own retry, so the source genuinely has nothing newer. Visible in
+        # the log and the summary rather than reported as success, which is what let 251
+        # instruments go stale unnoticed on 19 Dec 2026.
+        print(f"  WARNING: {len(behind)} symbol(s) still behind their venue's last "
+              f"close after retry, e.g. {', '.join(sorted(behind)[:5])}")
 
     table = build_rate_table({r["currency"].upper() for r in rows})
 
@@ -316,11 +372,13 @@ def run(
                              error=f"{type(exc).__name__}: {exc}")
 
     results = _map_instruments(one, rows, concurrency=concurrency)
-    _write_summary(store, results)
+    _write_summary(store, results, symbols_behind=len(behind))
     return results
 
 
-def _write_summary(store: ObjectStore, results: list[EodResult]) -> None:
+def _write_summary(
+    store: ObjectStore, results: list[EodResult], *, symbols_behind: int = 0,
+) -> None:
     ok = [r for r in results if r.status == "ok"]
     payload = {
         "job": "eod",
@@ -333,6 +391,10 @@ def _write_summary(store: ObjectStore, results: list[EodResult]) -> None:
         "year_rollovers": sum(1 for r in ok if r.rolled_year),
         # Bars held back because the session had not closed. A nonzero count on the
         # 23:00 firing would mean a venue is trading later than its calendar says.
+        # Symbols the source had nothing newer for, even after an individual retry.
+        # Not a failure -- the job did everything it could -- but not success either,
+        # so it is recorded rather than averaged away into `items_ok`.
+        "symbols_behind_venue_close": symbols_behind,
         "items_with_provisional_bars": sum(
             1 for r in results if any(f.startswith("provisional:") for f in r.flags)
         ),

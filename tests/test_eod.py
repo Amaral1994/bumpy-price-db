@@ -298,3 +298,46 @@ def test_deferring_is_self_healing():
         bars, None, now=datetime(2026, 12, 19, 12, 0, tzinfo=UTC)
     )
     assert len(today) == 3 and len(tomorrow) == 4 and held == 0
+
+
+# ------------------------------------------------- last_closed_session (19 Dec 2026)
+
+def test_a_session_still_open_is_not_the_last_closed_one():
+    """Xetra closes 16:30 UTC, so at 13:35 the latest *closed* session is the day before.
+
+    This is the whole point of the helper: expecting the in-progress session would make
+    every European instrument look stale on the 12:00 UTC pass, and the retry would
+    cover the entire continent to recover nothing.
+    """
+    from pricedb.eod import last_closed_session
+
+    during = datetime(2026, 12, 18, 13, 35, tzinfo=UTC)
+    assert last_closed_session("XETR", during) == date(2026, 12, 17)
+    after = datetime(2026, 12, 18, 17, 0, tzinfo=UTC)
+    assert last_closed_session("XETR", after) == date(2026, 12, 18)
+
+
+def test_a_weekend_looks_back_to_friday():
+    from pricedb.eod import last_closed_session
+
+    saturday = datetime(2026, 12, 19, 23, 0, tzinfo=UTC)
+    assert last_closed_session("XETR", saturday) == date(2026, 12, 18)
+
+
+def test_an_unknown_calendar_has_no_opinion():
+    """None, not a guess: the batch maximum then serves as the reference instead."""
+    from pricedb.eod import last_closed_session
+
+    now = datetime(2026, 12, 18, 23, 0, tzinfo=UTC)
+    assert last_closed_session(None, now) is None
+    assert last_closed_session("", now) is None
+    assert last_closed_session("NOT_A_CALENDAR", now) is None
+
+
+def test_a_holiday_is_skipped_rather_than_reported_empty():
+    """25 December is shut on XETR; the reference must fall back to the prior session."""
+    from pricedb.eod import last_closed_session
+
+    boxing_day = datetime(2026, 12, 26, 23, 0, tzinfo=UTC)
+    got = last_closed_session("XETR", boxing_day)
+    assert got is not None and got <= date(2026, 12, 24)

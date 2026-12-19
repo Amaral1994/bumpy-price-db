@@ -5,11 +5,12 @@ turned out to matter, after a real crash on MB.MI (Mediobanca), whose adjusted c
 Yahoo returns between -4.2e19 and +1.8e22 across 2,487 rows.
 """
 
+from datetime import date
 from decimal import Decimal as D
 
 import pytest
 
-from pricedb.sources.yahoo import PRICE_MAX, _dec
+from pricedb.sources.yahoo import PRICE_MAX, YahooSource, _dec
 
 
 def test_quantizes_away_float32_noise():
@@ -125,3 +126,56 @@ def test_an_unbounded_history_still_asks_for_everything(monkeypatch):
             "raise_errors": True,
         }
     ]
+
+
+# --------------------------------------------------------------- stale retry (19 Dec)
+
+def _bars(*days):
+    """DailyBars on the given 2026-12 days, cheapest possible."""
+    from pricedb.sources.base import DailyBar
+    return [
+        DailyBar(trade_date=date(2026, 12, d), open=None, high=None, low=None,
+                 close=D("1"), adj_close=None, volume=None, source="yahoo")
+        for d in days
+    ]
+
+
+def test_an_empty_symbol_is_retried():
+    out = {"A": _bars(17, 18), "B": []}
+    assert YahooSource._needs_retry(out, None) == ["B"]
+
+
+def test_a_short_series_is_retried_too():
+    """The failure mode that actually happened: bars present, just not the latest.
+
+    251 Xetra ETFs took a stale series from a run reporting `ok 1646, failed 0`.
+    """
+    out = {"A": _bars(17, 18), "STALE": _bars(16, 17)}
+    assert YahooSource._needs_retry(out, None) == ["STALE"]
+
+
+def test_a_shut_venue_is_not_mistaken_for_a_stale_one():
+    """A market holiday must not drag every symbol on that venue into the retry.
+
+    Without `expected_last` the batch maximum is the reference, so a venue that simply
+    did not trade looks identical to one served short -- hundreds of pointless fetches
+    on every US or European holiday.
+    """
+    out = {"US": _bars(17, 18), "SHUT": _bars(16, 17)}
+    assert YahooSource._needs_retry(out, None) == ["SHUT"]
+    expected = {"US": date(2026, 12, 18), "SHUT": date(2026, 12, 17)}
+    assert YahooSource._needs_retry(out, expected) == []
+
+
+def test_a_total_outage_does_not_trigger_a_full_retry_pass():
+    """No data anywhere means no reference; retrying 1,646 symbols singly learns nothing."""
+    assert YahooSource._needs_retry({"A": [], "B": []}, None) == []
+    assert YahooSource._needs_retry(
+        {"A": [], "B": []}, {"A": date(2026, 12, 18), "B": date(2026, 12, 18)}
+    ) == []
+
+
+def test_an_open_session_does_not_make_a_symbol_look_stale():
+    """`expected_last` is the last *closed* session, so a missing in-progress bar is fine."""
+    out = {"EU": _bars(17, 18)}
+    assert YahooSource._needs_retry(out, {"EU": date(2026, 12, 18)}) == []

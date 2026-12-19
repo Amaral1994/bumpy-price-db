@@ -72,6 +72,15 @@ def _utc(ts) -> datetime:
     return ts.astimezone(UTC)
 
 
+def _newest(bars: list[DailyBar]) -> date:
+    """The latest trade date in `bars`; `date.min` when there are none.
+
+    `date.min` makes an empty series compare as older than anything, so "missing" and
+    "stale" fall out of one comparison instead of two code paths.
+    """
+    return max((b.trade_date for b in bars), default=date.min)
+
+
 class YahooSource(PriceSource):
     code = "yahoo"
 
@@ -198,15 +207,45 @@ class YahooSource(PriceSource):
 
     # ------------------------------------------------------------------ P3 surface
 
+    @staticmethod
+    def _needs_retry(
+        out: dict[str, list[DailyBar]], expected_last: dict[str, date] | None,
+    ) -> list[str]:
+        """Symbols whose series is missing or ends earlier than it should.
+
+        The reference is per symbol when `expected_last` supplies one, else the newest
+        date seen anywhere in the batch. Empty symbols are always included; `date.min`
+        from `_newest` puts them below every reference without a special case.
+
+        Returns [] when nothing in the batch has any data at all -- with no reference
+        there is nothing to be stale against, and retrying every symbol one at a time
+        on a total outage would burn the job's whole budget to learn the same thing.
+        """
+        newest = max((_newest(bars) for bars in out.values()), default=date.min)
+        if newest == date.min:
+            return []
+        want = expected_last or {}
+        return [
+            symbol for symbol, bars in out.items()
+            if _newest(bars) < (want.get(symbol) or newest)
+        ]
+
     def get_daily_window(
         self, symbols: list[str], *, start: date, end: date, chunk: int = 100,
         retry_singles: bool = True,
+        expected_last: dict[str, date] | None = None,
     ) -> dict[str, list[DailyBar]]:
         """Daily bars per symbol over [start, end], batched.
 
         The EOD job fetches a short window rather than a single day on purpose: GitHub
         cron is best-effort and skips firings outright, so re-reading the last few days
         makes a missed run self-healing instead of leaving a permanent hole.
+
+        `expected_last` maps a symbol to the last session its exchange has *closed*, so
+        a short series can be told apart from a venue that simply did not trade. Without
+        it the newest date anywhere in the batch is used as the reference, which is wrong
+        on a market holiday -- every symbol on the shut venue then looks stale. The EOD
+        job supplies it from `exchange_calendars`; see `eod.last_closed_session`.
         """
         import pandas as pd
         import yfinance as yf
@@ -256,20 +295,34 @@ class YahooSource(PriceSource):
         # yf.download intermittently omits symbols that fetch fine on their own —
         # GALP.LS was dropped from a mixed batch, then returned 6 bars on retry. The
         # window re-read would heal it next run, but one cheap retry completes today.
-        missing = [s for s, bars in out.items() if not bars]
-        if missing and retry_singles:
+        #
+        # **Empty is not the only failure.** Until 19 Dec 2026 only symbols with zero
+        # bars were retried, so a *short* series — two days where three exist — was
+        # accepted silently. That is the failure mode that actually happens: 251 Xetra
+        # ETFs took a stale series from a run that reported `ok 1646, failed 0`, because
+        # every one of them returned bars, just not the latest. A job that cannot see
+        # its own commonest failure reports success through it.
+        if retry_singles:
+            retry = self._needs_retry(out, expected_last)
+        else:
+            retry = []
+        if retry:
             recovered = 0
-            print(f"    retrying {len(missing)} symbol(s) individually", flush=True)
-            for symbol in missing:
+            print(f"    retrying {len(retry)} symbol(s) individually "
+                  f"({sum(1 for s in retry if not out[s])} empty, "
+                  f"{sum(1 for s in retry if out[s])} stale)", flush=True)
+            for symbol in retry:
                 try:
                     bars = self.get_daily_history(symbol, start=start, end=end)
                 except SourceError:
                     continue
-                if bars:
+                # Only accept a retry that is actually an improvement. A stale symbol
+                # already holds real bars; a retry returning fewer must not lose them.
+                if bars and _newest(bars) > _newest(out[symbol]):
                     out[symbol] = bars
                     recovered += 1
             if recovered:
-                print(f"    recovered {recovered}/{len(missing)} symbols individually",
+                print(f"    recovered {recovered}/{len(retry)} symbols individually",
                       flush=True)
 
         for bars in out.values():
