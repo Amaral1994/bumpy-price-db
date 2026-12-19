@@ -195,6 +195,22 @@ Update "Using" as the system grows.
   which the intraday job treats as *refresh anyway* rather than *closed* — a wrong
   "closed" would freeze an instrument permanently. The job prints how many were undecided;
   all of them means the market-hours filter has stopped working. Upgrade the package.
+- **A per-symbol Yahoo fetch used to ignore its own window.** `_frame` asked for
+  `period="max"` and `get_daily_history` filtered to `start`/`end` client-side, so the
+  EOD "one cheap retry" for a symbol missing from a batch downloaded that symbol's
+  whole multi-decade history to keep three bars. At 50 instruments that is invisible;
+  at 1,646 it is backfill-grade work and it ran the job past its 90-minute timeout.
+  **A cost that is a rounding error at the pilot size is the one to re-measure after
+  scaling, not the one already known to be slow.** The request is bounded now; the
+  backfill and `get_corporate_actions` still ask for everything, deliberately.
+- **A timed-out GitHub job reports `cancelled`, not `failure`** — so `report-failure`
+  skips and no issue is opened. Check the step's own duration against `timeout-minutes`
+  before reading a `cancelled` run as someone having stopped it.
+- **Python block-buffers stdout when it is piped, so a killed job loses its log.** The
+  timed-out EOD run had printed its instrument count, fetch tally and retry progress;
+  all of it died in the buffer, leaving one *stderr* line from yfinance as the only
+  evidence of 90 minutes' work. `PYTHONUNBUFFERED: "1"` on every `pricedb` step, pinned
+  by a test — a long job that cannot be watched cannot be diagnosed.
 - **yfinance drops symbols on its own sqlite cache lock.** A live intraday run logged
   `['IT']: OperationalError('database is locked')` and returned 49 of 50. Transient and
   self-healing on the next firing, so it is counted as `no_data`, not as a failure.
