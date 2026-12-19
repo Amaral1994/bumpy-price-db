@@ -516,7 +516,7 @@ bbg000bbz9d0-xetr,BBG000BBZ9D0,XETR,BBG000BBZBV5,BBG001S681J2,,,CON,Continental,
 bbg012sq7sx1-xetr,BBG012SQ7SX1,XETR,BBG012SQ7T05,BBG012SQ7TC2,,,DTG,Daimler Truck,stock,DE,EUR,major,Europe/Berlin,XETR,DTG.DE,dtg.de,dax
 bbg000bbzth2-xetr,BBG000BBZTH2,XETR,BBG000BBZW12,BBG001S683N3,,,DBK,Deutsche Bank,stock,DE,EUR,major,Europe/Berlin,XETR,DBK.DE,dbk.de,dax
 bbg000d54ht0-xetr,BBG000D54HT0,XETR,BBG000D54KD0,BBG001S99KC0,,,DB1,Deutsche Börse,stock,DE,EUR,major,Europe/Berlin,XETR,DB1.DE,db1.de,dax
-bbg000lw3mc0-xetr,BBG000LW3MC0,XETR,BBG000LW3NX5,BBG001SDCST2,,,DHL,Deutsche Post,stock,DE,EUR,major,Europe/Berlin,XETR,DHL.DE,dhl.de,dax
+bbg000lw3mc0-xetr,BBG000LW3MC0,XETR,BBG000LW3NX5,BBG001SDCST2,,,DHL,DHL Group,stock,DE,EUR,major,Europe/Berlin,XETR,DHL.DE,dhl.de,dax
 bbg000hjtkl0-xetr,BBG000HJTKL0,XETR,BBG000HJTMS9,BBG001S5T4S5,,,DTE,Deutsche Telekom,stock,DE,EUR,major,Europe/Berlin,XETR,DTE.DE,dte.de,dax
 bbg000br7m47-xetr,BBG000BR7M47,XETR,BBG000BR7PK2,BBG001S69RM0,,,EOAN,E.ON,stock,DE,EUR,major,Europe/Berlin,XETR,EOAN.DE,eoan.de,dax
 bbg000bs3bj7-xetr,BBG000BS3BJ7,XETR,BBG000BS3CD1,BBG001S9NDP6,,,FRE,Fresenius,stock,DE,EUR,major,Europe/Berlin,XETR,FRE.DE,fre.de,dax
@@ -607,7 +607,7 @@ bbg000bd8dv7-xbru,BBG000BD8DV7,XBRU,BBG000BD8FR7,BBG001S5ZKQ4,,,BAR,Barco,stock,
 bbg000blbqw5-xbru,BBG000BLBQW5,XBRU,BBG000BLBRL5,BBG001S5XDB8,,,BEKB,Bekaert,stock,BE,EUR,major,Europe/Brussels,XBRU,BEKB.BR,bekb.be,bel20
 bbg000c37mn8-xbru,BBG000C37MN8,XBRU,BBG004N7KVN4,BBG001SDDF82,,,BPOST,Bpost,stock,BE,EUR,major,Europe/Brussels,XBRU,BPOST.BR,bpost.be,bel20
 bbg000brpp68-xbru,BBG000BRPP68,XBRU,BBG000BRPPL1,BBG001SGLMW4,,,DIE,D'Ieteren,stock,BE,EUR,major,Europe/Brussels,XBRU,DIE.BR,die.be,bel20
-bbg000dlvf73-xbru,BBG000DLVF73,XBRU,BBG000DLVFV6,BBG001SB2J26,,,OBEL,Mobistar,stock,BE,EUR,major,Europe/Brussels,XBRU,OBEL.BR,obel.be,bel20
+bbg000dlvf73-xbru,BBG000DLVF73,XBRU,BBG000DLVFV6,BBG001SB2J26,,,OBEL,Orange Belgium,stock,BE,EUR,major,Europe/Brussels,XBRU,OBEL.BR,obel.be,bel20
 bbg000bmxf26-xbru,BBG000BMXF26,XBRU,BBG000BMXFH0,BBG001SDTH63,,,NYR,Nyrstar,stock,BE,EUR,major,Europe/Brussels,XBRU,NYR.BR,nyr.be,bel20
 bbg006ky40q6-xbru,BBG006KY40Q6,XBRU,BBG006KY40T3,BBG006KY40R5,,,ONTEX,Ontex Group,stock,BE,EUR,major,Europe/Brussels,XBRU,ONTEX.BR,ontex.be,bel20
 bbg000bpyxw6-xbru,BBG000BPYXW6,XBRU,BBG000BPYY18,BBG001SDQR19,,,TESB,Tessenderlo,stock,BE,EUR,major,Europe/Brussels,XBRU,TESB.BR,tesb.be,bel20
@@ -1178,7 +1178,7 @@ bbg000fs8gy0-arcx,BBG000FS8GY0,ARCX,BBG000FS8GY0,BBG001SGYSW7,,,IBB,iShares Biot
 bbg000ntfym5-arcx,BBG000NTFYM5,ARCX,BBG000NTFYM5,BBG001SKXPR1,,,SHY,iShares 1-3 Year Treasury Bond ETF,etf,US,USD,major,America/New_York,XNYS,SHY,shy.us,us_etf_top
 bbg000n2zyj6-arcx,BBG000N2ZYJ6,ARCX,BBG000N2ZYJ6,BBG001T51PV3,,,SPXU,ProShares UltraPro Short S&P500,etf,US,USD,major,America/New_York,XNYS,SPXU,spxu.us,us_etf_top
 bbg000bgb482-arcx,BBG000BGB482,ARCX,BBG000BGB482,BBG001SB12P9,,,XOP,State Street SPDR S&P Oil & Gas Exploration & Production ETF,etf,US,USD,major,America/New_York,XNYS,XOP,xop.us,us_etf_top
-bbg00jq5jwb5-arcx,BBG00JQ5JWB5,ARCX,BBG00JQ5JWB5,BBG00JQ5JX14,,,VXX,Barclays PLC,etf,US,USD,major,America/New_York,XNYS,VXX,vxx.us,us_etf_top
+bbg00jq5jwb5-arcx,BBG00JQ5JWB5,ARCX,BBG00JQ5JWB5,BBG00JQ5JX14,,,VXX,iPath Series B S&P 500 VIX Short-Term Futures ETN,etf,US,USD,major,America/New_York,XNYS,VXX,vxx.us,us_etf_top
 bbg000d80vv4-arcx,BBG000D80VV4,ARCX,BBG000D80VV4,BBG001SMH2H7,,,XRT,State Street SPDR S&P Retail ETF,etf,US,USD,major,America/New_York,XNYS,XRT,xrt.us,us_etf_top
 bbg016nkzdl5-arcx,BBG016NKZDL5,ARCX,BBG016NKZDL5,BBG016NKZFF7,,,JEPQ,JPMorgan Nasdaq Equity Premium Income ETF,etf,US,USD,major,America/New_York,XNYS,JEPQ,jepq.us,us_etf_top
 bbg000n2yg88-arcx,BBG000N2YG88,ARCX,BBG000N2YG88,BBG001T51PS7,,,UPRO,ProShares UltraPro S&P 500,etf,US,USD,major,America/New_York,XNYS,UPRO,upro.us,us_etf_top

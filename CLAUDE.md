@@ -282,6 +282,14 @@ Update "Using" as the system grows.
   table and is why the hot slice must be reloaded from R2 afterwards. The load fails with
   `UniqueViolation` if the order is wrong, which is a safe failure but an easy one to
   misread as a bug in the writer.
+- **A stale seed `name` is not a dead listing.** Euronext Brussels' `OBEL` read
+  "Mobistar", a company renamed in 2016, and `NYR` read "Nyrstar", restructured in 2019 —
+  both looked like dead rows worth deactivating. **Both trade daily**: `OBEL` is Orange
+  Belgium at EUR 22.40 and `NYR` is a genuine penny shell at EUR 0.040, each with a bar
+  on 2026-12-18 and a composite FIGI that OpenFIGI confirms. Deactivating them would have
+  removed two live instruments on the strength of an out-of-date label. Check `last_date`
+  and the FIGI before believing a name — the same lesson as `AD.BR`, whose seed name
+  reads "Delhaize Group" while the FIGI is Ahold Delhaize's and correct.
 - **`yfinance.isin` is poison — never use it.** Measured 5 Dec 2026: 27% coverage, and three of
   four non-US "hits" were check-digit-*valid* ISINs for unrelated securities (ASML.AS → an
   Argentine ISIN, LVMH and ING → Canadian ones, ENI.MI → malformed). It is a fuzzy Yahoo symbol
@@ -443,6 +451,17 @@ progresses and a schedule firing ahead of the backfill does nothing. Verified 18
       and KGF keep exactly the one moderate move each that was deliberately retained and
       flagged under rule 6. `check_floors` fails the backfill if a key names a slug the
       universe no longer has.
+- [ ] **`name` is inconsistently sourced, and three were wrong.** Checked 19 Dec 2026
+      against OpenFIGI for all 1,646 rows: 77 names score below 0.45 against the official
+      one, but **most of those are the seed being *better*** — "LVMH" and "BBVA" beat
+      `LVMH MOET HENNESSY LOUIS VUI` and `BANCO BILBAO VIZCAYA ARGENTA`, and many Xetra
+      ETFs carry exchange codes (`ISHS4-MCNTCHETF DLA`) where OpenFIGI reads cleanly. So
+      a bulk rewrite would make the catalogue worse. Three were genuinely wrong and are
+      fixed: `OBEL` Mobistar → Orange Belgium (renamed 2016), `DHL` Deutsche Post → DHL
+      Group (renamed 2023), and `VXX` **"Barclays PLC"** → the iPath VIX ETN it actually
+      is — named after its issuer, which a scan confirmed is a one-off among ETFs.
+      What remains is a display-quality question: pick the better of the two sources per
+      row, or leave it. No price or key is affected, since `name` is not a key.
 - [ ] **`/v1/instruments` silently ignores `offset`.** It pages by `next_cursor`, but an
       `offset` parameter is accepted and discarded, so `?exchange=XLON&limit=200&offset=200`
       returns the *same* 200 rows as offset 0 — and a caller that trusts it reads 400
