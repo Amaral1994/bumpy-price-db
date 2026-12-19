@@ -20,7 +20,7 @@ from pathlib import Path
 
 import requests
 
-from .mics import US_MICS
+from .mics import US_MICS, VENUE_EXCH_CODES
 from .net import UA
 
 ENDPOINT = "https://api.openfigi.com/v3/mapping"
@@ -91,7 +91,9 @@ def name_score(a: str | None, b: str | None) -> float:
     return difflib.SequenceMatcher(None, _norm(a), _norm(b)).ratio()
 
 
-def pick(matches: list[dict], expected_name: str | None) -> tuple[dict | None, str | None]:
+def pick(
+    matches: list[dict], expected_name: str | None, *, mic: str | None = None,
+) -> tuple[dict | None, str | None]:
     """Choose the match that is actually the listing we asked for.
 
     **`micCode` does not constrain OpenFIGI to the venue.** Measured 19 Dec 2026: ticker
@@ -106,32 +108,52 @@ def pick(matches: list[dict], expected_name: str | None) -> tuple[dict | None, s
     "First match wins" is exactly how `yfinance.isin` fails, documented in CLAUDE.md and
     then repeated here against a different provider.
 
-    The seed `name` comes from the index constituent lists, an independent source, so it
-    is the discriminator. Returns (chosen, reason_it_was_rejected). A name that matches
-    nothing is **not** resolved to a guess: better an entry in `unresolved.csv` than a
-    confidently wrong immutable key.
+    **The venue's own exchCode is the discriminator, not the name.** A first attempt
+    scored candidate names against the constituent-list name and refused anything
+    ambiguous, which looked right on EWG and SHC and was wrong in general: ULVR returns
+    four rows all named UNILEVER PLC, so the name separates nothing and the row would
+    have been dropped. Worse, it silently preferred `UNITE GROUP PLC` (a multilateral
+    line) over `UNITE GROUP PLC/THE` (the real London listing) purely on a suffix.
+
+    So filter to the venue first; the name only breaks a tie between genuinely distinct
+    listings that remain. A candidate set with one composite FIGI needs no name at all.
+    Returns (chosen, reason_it_was_rejected); a pair that cannot be resolved is left
+    unresolved rather than guessed, because a confidently wrong immutable key is worse
+    than a row in `unresolved.csv`.
     """
     if not matches:
         return None, "no_figi"
+
+    codes = VENUE_EXCH_CODES.get((mic or "").upper()) if mic else None
+    pool = matches
+    if codes:
+        pool = [m for m in matches if (m.get("exchCode") or "").upper() in codes]
+        if not pool:
+            # The ticker resolves, but nothing on this venue. Guessing from another
+            # venue's line is precisely the EWG failure.
+            return None, "no_listing_on_venue"
+
+    # Several rows can share one composite FIGI (XL and E1 commonly do); that is one
+    # listing described twice, not a choice.
+    distinct: dict[str, dict] = {}
+    for m in pool:
+        distinct.setdefault((m.get("compositeFIGI") or "").upper(), m)
+    if len(distinct) == 1:
+        return next(iter(distinct.values())), None
+
     if not expected_name:
-        # No independent name to check against. One match is unambiguous; several are a
-        # coin toss, and a coin toss is what this function exists to stop.
-        return (matches[0], None) if len(matches) == 1 else (None, "ambiguous:no_name")
+        return None, "ambiguous:no_name"
 
     scored = sorted(
-        ((name_score(m.get("name"), expected_name), m) for m in matches),
+        ((name_score(m.get("name"), expected_name), m) for m in distinct.values()),
         key=lambda t: t[0],
         reverse=True,
     )
     best_score, best = scored[0]
     if best_score < NAME_FLOOR:
         return None, f"name_mismatch:{best_score:.2f}:{best.get('name')}"
-    # A near-tie between two *different* securities means the name cannot separate them.
-    if len(scored) > 1:
-        runner_score, runner = scored[1]
-        same = (runner.get("compositeFIGI") or "") == (best.get("compositeFIGI") or "")
-        if not same and best_score - runner_score < 0.05:
-            return None, f"ambiguous:{best_score:.2f}~{runner_score:.2f}"
+    if best_score - scored[1][0] < 0.05:
+        return None, f"ambiguous:{best_score:.2f}~{scored[1][0]:.2f}"
     return best, None
 
 
@@ -168,7 +190,7 @@ def resolve(
                 r.raise_for_status()
                 for (t, m), res in zip(chunk, r.json(), strict=True):
                     matches = res.get("data") or []
-                    chosen, reason = pick(matches, (names or {}).get((t, m)))
+                    chosen, reason = pick(matches, (names or {}).get((t, m)), mic=m)
                     data = chosen or {}
                     cache[f"{t}|{m}"] = {
                         "composite_figi": data.get("compositeFIGI"),

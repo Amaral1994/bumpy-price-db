@@ -86,6 +86,38 @@ SUFFIX_MIC = {
 US_MICS = {"XNYS", "XNAS", "XASE", "ARCX"}
 
 
+# Bloomberg exchange codes per operating MIC -- the only reliable way to tell a venue's
+# own listing from a same-ticker line elsewhere.
+#
+# **`micCode` does not restrict OpenFIGI to the venue.** A query for micCode XLON returns
+# rows on LN (London), XL and E1 (multilateral venues) and EU (a pan-European composite),
+# and the venue's own line is not reliably first. Filtering on these codes is what makes
+# the choice deterministic; see `figi.pick`.
+#
+# Derived empirically on 19 Dec 2026 from the 1,646-row universe rather than assumed:
+# for every row whose stored identity was already consistent, the chosen match's
+# exchCode was tallied per MIC. Each venue resolved to a single code except XETR, which
+# legitimately uses two (GT 256, GY 86).
+VENUE_EXCH_CODES: dict[str, frozenset[str]] = {
+    "ARCX": frozenset({"US"}),
+    "XNAS": frozenset({"US"}),
+    "XNYS": frozenset({"US"}),
+    "XASE": frozenset({"US"}),
+    "MTAA": frozenset({"IM"}),
+    "XAMS": frozenset({"NA"}),
+    "XBRU": frozenset({"BB"}),
+    "XCSE": frozenset({"DC"}),
+    "XETR": frozenset({"GT", "GY"}),
+    "XHEL": frozenset({"FH"}),
+    "XLIS": frozenset({"PL"}),
+    "XLON": frozenset({"LN"}),
+    "XMAD": frozenset({"SQ"}),
+    "XPAR": frozenset({"FP"}),
+    "XSTO": frozenset({"SS"}),
+    "XSWX": frozenset({"SE"}),
+}
+
+
 # Yahoo disambiguates a share class that lists in several countries with a country
 # suffix the ticker itself does not carry, and the derivation below cannot invent it.
 # A bare NDA.CO fails with YFTzMissingError -- which reads as "delisted" and is not.
