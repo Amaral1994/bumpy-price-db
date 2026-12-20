@@ -16,6 +16,7 @@ import json
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 
 from .backfill import TARGET_CURRENCIES, build_rate_table, load_universe
 from .fx import RateTable, convert_series
@@ -48,6 +49,9 @@ class EodResult:
     new_dates: list[str] = field(default_factory=list)
     bytes_written: int = 0
     rolled_year: bool = False
+    # Earliest date the provider restated, when it did. A re-backfill of this
+    # instrument is the fix; see `restated`.
+    restated_from: str | None = None
     flags: list[str] = field(default_factory=list)
     error: str | None = None
 
@@ -59,8 +63,43 @@ def merge_bars(existing: list[DailyBar], incoming: list[DailyBar]) -> list[Daily
     return [by_date[d] for d in sorted(by_date)]
 
 
+# A re-fetched bar should match what is stored for the same date. Past this ratio it does
+# not, and the provider has restated history behind us.
+#
+# 2% absorbs the rounding Yahoo does to its own float32 (347.87 comes back as
+# 347.8699951171875) and the odd late correction to a single close. The smallest real
+# restatement is a 1-for-20 reverse split at 20x, so there is no contest between them.
+RESTATEMENT_TOLERANCE = Decimal("0.02")
+
+
+def restated(existing: list[DailyBar], incoming: list[DailyBar]) -> list[date]:
+    """Dates where a re-fetched close disagrees with the stored one.
+
+    Yahoo back-adjusts its whole series when a split lands (see the module docstring in
+    `sources/yahoo.py`), but EOD rewrites only the fetched window and leaves `full` alone
+    for the rest of the year. So on the day of a split the series would splice new-scale
+    bars onto old-scale ones -- a cliff that is an artefact of our own write strategy,
+    not of the market.
+
+    Comparing the overlap costs nothing: both sides are already in hand for the merge.
+    Keying on the disagreement rather than on a split event also catches any other
+    retroactive restatement, which is the more general bug and needs no second source.
+    """
+    stored = {b.trade_date: b for b in existing}
+    out = []
+    for bar in incoming:
+        was = stored.get(bar.trade_date)
+        if was is None or not was.close or not bar.close:
+            continue
+        drift = abs(bar.close - was.close) / was.close
+        if drift > RESTATEMENT_TOLERANCE:
+            out.append(bar.trade_date)
+    return sorted(out)
+
+
 def update_variant(
-    store: ObjectStore, slug: str, currency: str, incoming: list[DailyBar], *, boundary: int
+    store: ObjectStore, slug: str, currency: str, incoming: list[DailyBar], *,
+    boundary: int, restatements: list[date] | None = None,
 ) -> tuple[VariantSummary, bool, int]:
     """Merge `incoming` into one variant, rewriting `recent` only where possible.
 
@@ -69,6 +108,10 @@ def update_variant(
     """
     recent_body = store.get(key_series(slug, currency, "recent"))
     existing = rows_to_bars(decode_rows(_gunzip(recent_body))) if recent_body else []
+    # Before the merge discards the old values: a sink rather than a fourth return
+    # value, so the dozen existing call sites keep working.
+    if restatements is not None:
+        restatements.extend(restated(existing, incoming))
     merged = merge_bars(existing, incoming)
 
     to_full, to_recent = split_by_year(merged, boundary)
@@ -226,7 +269,19 @@ def update_one(
         raise SourceError("all incoming rows rejected by validation")
 
     variants: dict[str, VariantSummary] = {}
-    summary, rolled, written = update_variant(store, slug, NATIVE, kept, boundary=boundary)
+    restatements: list[date] = []
+    summary, rolled, written = update_variant(
+        store, slug, NATIVE, kept, boundary=boundary, restatements=restatements
+    )
+    if restatements:
+        # The provider rewrote history we already hold -- almost always a split, which
+        # Yahoo applies backwards across the whole series. Our own write strategy only
+        # refreshes the window, so the series is now spliced across two price scales and
+        # a full re-backfill of this instrument is the remedy. Flagged, not silently
+        # patched: rewriting every variant from here would turn one nightly job into a
+        # backfill for as many instruments as happened to split that day.
+        res.flags.append(f"restated:{len(restatements)}")
+        res.restated_from = min(restatements).isoformat()
     variants[NATIVE] = summary
     res.rolled_year |= rolled
     res.bytes_written += written
@@ -382,6 +437,19 @@ def run(
 
     results = _map_instruments(one, rows, concurrency=concurrency)
     _write_summary(store, results, symbols_behind=len(behind))
+
+    if restated_items := [r for r in results if r.restated_from]:
+        slugs = " ".join(r.slug for r in restated_items)
+        print(
+            f"WARNING: {len(restated_items)} instrument(s) had history restated by the "
+            f"source -- almost certainly a split. Their series now splices two price "
+            f"scales and needs a re-backfill:\n"
+            f"  gh workflow run backfill.yml -f no_resume=true -f slug=\"{slugs}\"",
+            flush=True,
+        )
+        for r in restated_items:
+            print(f"  {r.symbol} ({r.slug}) restated from {r.restated_from}", flush=True)
+
     return results
 
 
@@ -407,6 +475,13 @@ def _write_summary(
         "items_with_provisional_bars": sum(
             1 for r in results if any(f.startswith("provisional:") for f in r.flags)
         ),
+        # Instruments whose stored history the provider has rewritten behind us, almost
+        # always a split applied backwards. Each needs a re-backfill: EOD refreshes only
+        # the window, so the series is spliced across two price scales until it gets one.
+        "restated": [
+            {"slug": r.slug, "symbol": r.symbol, "from": r.restated_from}
+            for r in results if r.restated_from
+        ],
         "failures": [{"slug": r.slug, "error": r.error}
                      for r in results if r.status == "failed"],
     }

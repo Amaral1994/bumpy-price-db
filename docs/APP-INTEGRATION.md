@@ -18,10 +18,10 @@ nullable enrichment column, populated on **262 of 1,646 listings (16%)**, and it
 exposed on any endpoint. This is a deliberate architectural decision, not an oversight —
 see §2. Your interface needs a different key; the system's stable identifier is `slug`.
 
-**3. `getHistory(...) -> daily closes + any split events` — the split events do not
-exist.** The `corporate_actions` table is created and has a writer, but **no job ever
-calls it: it is empty**. Closes are raw, not adjusted (§5). If your charts depend on
-split events, that is unbuilt work on my side, not an integration detail.
+**3. Split events now exist — and §5 of this document has been corrected.** They were
+missing when this was written; `/v1/actions/{symbol}` now serves them. More importantly,
+my original claim that "closes are raw" was **wrong**: `close` is **split-adjusted**.
+Read §5 before touching your adjustment logic.
 
 ---
 
@@ -209,34 +209,71 @@ response headers (§10).
 
 ---
 
-## 5. Price adjustment — the important one
+## 5. Price adjustment — CORRECTED 20 Dec 2026
 
-**Closes are RAW. Neither split- nor dividend-adjusted.**
+> **I got this wrong in the first version of this document and you must re-read it.**
+> I wrote "closes are RAW, neither split- nor dividend-adjusted". That is false for
+> splits. **`close` is split-adjusted.** Your original assumption — that prices are
+> split-adjusted and historical *quantities* need scaling — was correct, and the fix you
+> described ("storing the adjustment basis per row and only correcting when the series is
+> adjusted") would, applied to my wrong claim, have double-adjusted every split. Please
+> don't change your domain layer on the strength of what I said.
 
-Both are stored on every row: **element 4 is the raw close, element 5 is `adj_close`** as
-the provider reports it. So the choice is yours at parse time, and adjusted/unadjusted can
-never "coexist" ambiguously — each row carries both, every time. It's a global property of
-the dataset, not a per-row or per-file flag.
+**Measured, decisively:**
 
-There is **no `adjusted` parameter**. It was documented in `API.md` and never implemented;
-as of today it returns `400 unsupported_parameter`. **If you built against it, it never
-worked** — worth grepping for. It also cannot be implemented: dropping a column means
-decompressing the stream, which the CPU budget forbids.
+| Date | `close` | `adj_close` | split |
+|---|---|---|---|
+| 2020-08-28 | **124.807503** | 120.863838 | — |
+| 2020-08-31 | 129.039993 | 124.962570 | **4-for-1** |
 
-**Split events are not available.** `corporate_actions` exists with the right shape
-(`kind`, `ex_date`, `ratio` as new/old, `amount`, `currency`, `applied_at`) and a writer in
-`db.py`, but **nothing calls it — the table is empty**. Tell me if you need it and I'll
-build the ingest; Yahoo exposes the actions and the adapter method exists.
+AAPL's contemporaneous close on 2020-08-28 was **$499.23**. The series says `124.807503`,
+which is 499.23 ÷ 4. Yahoo **back-adjusts the whole history** for splits even with
+`auto_adjust=False`, which is what the adapter requests. Checked across all five AAPL
+splits: **no cliff at any of them** in element 4.
 
-**Two warnings about `adj_close` if you use it:**
+So, precisely:
 
-- **It can be garbage, including negative.** MB.MI returns `Adj Close` between -4.2e19 and
-  +1.8e22 across 2,487 of 10,188 rows. Any value ≤0 or ≥1e12 is read as missing and the
-  row is flagged `no_adj_close`. Across the universe: 11,196 rows over 12 instruments.
-- Where no adjustment applies, `adj_close` simply equals `close` (see AAPL's 2026 rows
-  above).
+| | Split-adjusted | Dividend-adjusted |
+|---|---|---|
+| **element 4 — `close`** | ✅ **yes** | ❌ no |
+| **element 5 — `adj_close`** | ✅ yes | ✅ yes |
 
----
+**There is no raw close anywhere in the dataset.** Yahoo does not serve one. It is a
+global property of the data, not a per-row or per-file flag, and adjusted/unadjusted rows
+cannot coexist for one instrument.
+
+What that means for you: **a 4-for-1 does not render as a 4× cliff.** It renders as
+nothing at all, which is why split events matter for your *quantity* ledger rather than
+for your price series. Scale historical quantities by the ratio, as you originally
+planned; leave the prices alone.
+
+### Split events — now available
+
+`corporate_actions` was empty when I wrote the first version. It is now populated, and
+served:
+
+```
+GET /v1/actions/{symbol}?kind=split          # or dividend, or all (default)
+GET /v1/actions/bbg000b9xry4-xnas?kind=split
+
+{"symbol":"AAPL","slug":"bbg000b9xry4-xnas","currency":"USD",
+ "actions":[{"kind":"split","ex_date":"1987-06-16","ratio":"2.00000000"},
+            {"kind":"split","ex_date":"2000-06-21","ratio":"2.00000000"},
+            {"kind":"split","ex_date":"2005-02-28","ratio":"2.00000000"},
+            {"kind":"split","ex_date":"2014-06-09","ratio":"7.00000000"},
+            {"kind":"split","ex_date":"2020-08-31","ratio":"4.00000000"}]}
+```
+
+`ratio` is new/old as a decimal string. A split carries a ratio and no currency; a
+dividend carries an amount and its currency. Cached 6 h, `?from=`/`?to=` supported,
+`?kind=` filters. Refreshed weekly — splits are retroactive and rare.
+
+### One warning about `adj_close`
+
+**It can be garbage, including negative.** MB.MI returns values between -4.2e19 and
++1.8e22 across 2,487 of 10,188 rows. Any value ≤0 or ≥1e12 is read as missing and the row
+is flagged `no_adj_close`: 11,196 rows over 12 instruments universe-wide. Where no
+dividend adjustment applies, `adj_close` simply equals `close`.
 
 ## 6. Currency
 

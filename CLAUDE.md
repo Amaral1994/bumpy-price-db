@@ -108,7 +108,18 @@ Update "Using" as the system grows.
   `price_unit`; the venue default is only a seed-time guess. The 246 seeded XLON rows are all
   FTSE constituents and all correctly `minor`, but the moment LSE-listed ETFs are added the
   venue default would be 100x wrong.
-- **Raw and adjusted close are both stored.** Apply splits retroactively when they arrive.
+- **There is no raw close. `close` is split-adjusted; `adj_close` adds dividends.**
+  Measured 20 Dec 2026 and it contradicts what this file and `yahoo.py` both said for two
+  weeks: AAPL's 2020-08-28 close, $499.23 at the time, is stored as **124.807503** =
+  499.23/4, the 4-for-1 of 2020-08-31 applied backwards. `auto_adjust=False` governs only
+  the *dividend* adjustment, not the split one, and Yahoo serves no unadjusted series at
+  all. None of AAPL's five splits produces a cliff in element 4.
+  **The consequence is a correctness bug, not a labelling one:** a new split rewrites
+  every past row at the provider, while EOD rewrites only the fetched window and leaves
+  `full` untouched for the year. So the day a split lands, the series splices new-scale
+  bars onto old-scale ones. `eod.restated` detects it by comparing re-fetched overlapping
+  dates against what is stored, which catches any retroactive restatement and not just
+  splits.
 - **`yf.download` intermittently drops symbols that fetch fine alone.** GALP.LS was omitted
   from a mixed batch, then returned 6 bars on retry. The EOD job retries empties individually,
   and its multi-day window heals anything still missed on the next run.

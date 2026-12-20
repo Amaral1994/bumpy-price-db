@@ -4,8 +4,20 @@ Pinned to yfinance >=1.8 with curl_cffi >=0.17: the 429s are mostly Yahoo finger
 `python-requests`, not request volume, and curl_cffi's Chrome impersonation is the actual
 fix. Jittered backoff is kept anyway because throttling does still happen under load.
 
-`history(auto_adjust=False, actions=True)` returns raw Close *and* Adj Close plus
-dividends and splits in one request, so one call covers history and corporate actions.
+`history(auto_adjust=False, actions=True)` returns Close *and* Adj Close plus dividends
+and splits in one request, so one call covers history and corporate actions.
+
+`auto_adjust=False` does NOT mean an unadjusted close. Measured 20 Dec 2026: AAPL's
+2020-08-28 close, $499.23 at the time, comes back as 124.807503 -- 499.23/4, the 4-for-1
+of 2020-08-31 applied backwards. Yahoo back-adjusts the whole series for splits and has
+no raw close to serve. `auto_adjust` only governs the *dividend* adjustment, which is the
+difference between Close and Adj Close. So:
+
+    Close      split-adjusted, not dividend-adjusted
+    Adj Close  split-adjusted and dividend-adjusted
+
+This matters beyond labelling: a new split silently rewrites every past row, so stored
+history goes stale at the moment one happens. See `eod.restated` for the detection.
 """
 
 from __future__ import annotations

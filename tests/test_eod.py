@@ -3,7 +3,7 @@ import time
 from datetime import UTC, date, datetime
 from decimal import Decimal as D
 
-from pricedb.eod import merge_bars, update_variant
+from pricedb.eod import merge_bars, restated, update_variant
 from pricedb.history import NATIVE, key_series, read_series, write_variant
 from pricedb.models import DailyBar
 from pricedb.storage.local import LocalStore
@@ -432,3 +432,54 @@ def test_a_missing_manifest_is_always_written(tmp_path):
         variants={NATIVE: VariantSummary(NATIVE, 1, None, None, 1, 1)},
     )
     assert store.get(key_manifest("slug-w")) is not None
+
+
+# -- provider restatement -----------------------------------------------------------
+#
+# Yahoo back-adjusts its whole series when a split lands, but EOD rewrites only the
+# fetched window. So on the day of a split the series would splice new-scale bars onto
+# old-scale ones -- a cliff of our own making. Detected by comparing the overlap.
+
+def test_a_split_sized_disagreement_is_caught():
+    stored = [bar(date(2026, 12, 16), "400"), bar(date(2026, 12, 17), "404")]
+    # The provider has divided everything by 4 overnight.
+    incoming = [bar(date(2026, 12, 17), "101"), bar(date(2026, 12, 18), "102")]
+    assert restated(stored, incoming) == [date(2026, 12, 17)]
+
+
+def test_float32_rounding_is_not_a_restatement():
+    # 347.87 comes back from Yahoo as 347.8699951171875; that must not trigger a
+    # re-backfill of a 9,000-row series.
+    stored = [bar(date(2026, 12, 17), "347.87")]
+    incoming = [bar(date(2026, 12, 17), "347.8699951171875")]
+    assert restated(stored, incoming) == []
+
+
+def test_a_reverse_split_is_caught_too():
+    stored = [bar(date(2026, 12, 17), "0.05")]
+    incoming = [bar(date(2026, 12, 17), "1.00")]  # 1-for-20
+    assert restated(stored, incoming) == [date(2026, 12, 17)]
+
+
+def test_a_date_with_nothing_stored_is_not_a_restatement():
+    # The ordinary case: every new bar is new. Comparing against nothing must stay quiet.
+    assert restated([], [bar(date(2026, 12, 18), "100")]) == []
+
+
+def test_only_the_overlap_is_compared():
+    stored = [bar(date(2026, 12, 10), "400")]
+    incoming = [bar(date(2026, 12, 17), "101")]
+    assert restated(stored, incoming) == []
+
+
+def test_the_run_flags_a_restatement_and_names_where_it_starts(tmp_path):
+    from pricedb.storage import make_store
+
+    store = make_store(str(tmp_path))
+    update_variant(store, "slug-s", NATIVE, [bar(date(2026, 12, 17), "400")], boundary=2026)
+    sink: list[date] = []
+    update_variant(
+        store, "slug-s", NATIVE, [bar(date(2026, 12, 17), "100")],
+        boundary=2026, restatements=sink,
+    )
+    assert sink == [date(2026, 12, 17)]
