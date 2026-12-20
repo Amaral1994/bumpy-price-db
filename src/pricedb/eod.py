@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import zlib
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
@@ -24,6 +25,7 @@ from .history import (
     NATIVE,
     VariantSummary,
     decode_rows,
+    inflate_fragments,
     key_manifest,
     key_series,
     rows_to_bars,
@@ -99,15 +101,21 @@ def restated(existing: list[DailyBar], incoming: list[DailyBar]) -> list[date]:
 
 def update_variant(
     store: ObjectStore, slug: str, currency: str, incoming: list[DailyBar], *,
-    boundary: int, restatements: list[date] | None = None,
+    boundary: int, restatements: list[date] | None = None, stored: dict | None = None,
 ) -> tuple[VariantSummary, bool, int]:
     """Merge `incoming` into one variant, rewriting `recent` only where possible.
 
     Returns (summary, rolled_year, bytes_written). `full` is rewritten only when merged
     bars fall before the boundary year, which happens on the first run of a new year.
+
+    `stored` is this variant's entry from the instrument's manifest, which the caller has
+    already read. Given it, the normal path never touches `full` at all: row count, first
+    date and the CRC the trailer needs all come from the manifest. Without it the job
+    fetched and JSON-parsed the entire series every night -- 9.77M rows across four
+    variants -- to learn a number it had already written down.
     """
     recent_body = store.get(key_series(slug, currency, "recent"))
-    existing = rows_to_bars(decode_rows(_gunzip(recent_body))) if recent_body else []
+    existing = rows_to_bars(decode_rows(inflate_fragments(recent_body))) if recent_body else []
     # Before the merge discards the old values: a sink rather than a fourth return
     # value, so the dozen existing call sites keep working.
     if restatements is not None:
@@ -119,20 +127,22 @@ def update_variant(
     rolled = False
 
     if to_full:
-        # Year rollover: last year's bars must move out of recent and into full.
+        # Year rollover: last year's bars must move out of recent and into full. The one
+        # path that genuinely needs the whole series, and it runs once a year.
         full_body = store.get(key_series(slug, currency, "full"))
-        full_bars = rows_to_bars(decode_rows(_gunzip(full_body))) if full_body else []
+        full_bars = rows_to_bars(decode_rows(inflate_fragments(full_body))) if full_body else []
         combined = merge_bars(full_bars, to_full)
         summary = write_variant(store, slug, currency, combined + to_recent, boundary=boundary)
         written = summary.full_bytes + summary.recent_bytes
         rolled = True
         return summary, rolled, written
 
-    # Normal path: rewrite the recent member alone, leave full untouched.
-    from .history import CONTENT_TYPE, encode_rows, gzip_bytes
+    # Normal path: rewrite the recent fragment alone, leave full untouched.
+    from .history import CONTENT_TYPE, deflate_fragment, encode_rows
 
-    body = gzip_bytes(encode_rows(to_recent))
-    # `gzip_bytes` pins mtime=0, so identical bars compress to identical bytes and an
+    recent_text = encode_rows(to_recent)
+    body = deflate_fragment(recent_text)
+    # Raw deflate carries no timestamp, so identical bars compress to identical bytes and an
     # unchanged variant can be recognised by comparison alone. The old body is already
     # in hand from the merge above, so this costs no extra request -- and it is what
     # makes the second daily pass nearly free: the catch-up exists for the venues Yahoo
@@ -141,34 +151,62 @@ def update_variant(
     if recent_body is not None and body == recent_body:
         written = 0
     else:
-        store.put(
-            key_series(slug, currency, "recent"), body,
-            content_type=CONTENT_TYPE, content_encoding="gzip",
-        )
+        store.put(key_series(slug, currency, "recent"), body, content_type=CONTENT_TYPE)
         written = len(body)
 
-    full_body = store.get(key_series(slug, currency, "full"))
-    full_rows = len(decode_rows(_gunzip(full_body))) if full_body else 0
-    first = (
-        rows_to_bars(decode_rows(_gunzip(full_body)))[0].trade_date
-        if full_rows
-        else (to_recent[0].trade_date if to_recent else None)
+    full = _full_facts(store, slug, currency, stored)
+    first = date.fromisoformat(full["first_date"]) if full["first_date"] else (
+        to_recent[0].trade_date if to_recent else None
     )
     summary = VariantSummary(
         currency=currency,
-        rows=full_rows + len(to_recent),
+        rows=full["rows"] + len(to_recent),
         first_date=first,
         last_date=to_recent[-1].trade_date if to_recent else None,
-        full_bytes=len(full_body) if full_body else 0,
+        full_bytes=full["bytes"],
         recent_bytes=len(body),
+        # Accumulating onto `full`'s stored CRC is what keeps the trailer correct without
+        # reading the series back -- see the note in history.py.
+        crc32=zlib.crc32(recent_text, full["crc32"]),
+        isize=full["isize"] + len(recent_text),
+        full_crc32=full["crc32"],
+        full_isize=full["isize"],
     )
     return summary, rolled, written
 
 
-def _gunzip(body: bytes | None) -> bytes:
-    import gzip
+def _full_facts(
+    store: ObjectStore, slug: str, currency: str, stored: dict | None
+) -> dict:
+    """Row count, first date, size and CRC of the `full` fragment.
 
-    return gzip.decompress(body) if body else b""
+    From the manifest when it has them, which is the whole point of writing them. The
+    fallback reads and parses the fragment, so it must stay rare: it fires only for a
+    variant written before schema 2, and the next run records the facts and ends it.
+    """
+    part = (stored or {}).get("full") or {}
+    if "crc32" in part and "isize" in part and "rows" in part:
+        return {
+            "rows": int(part.get("rows", 0)),
+            "first_date": (stored or {}).get("first_date"),
+            "bytes": int(part.get("bytes", 0)),
+            "crc32": int(part["crc32"]),
+            "isize": int(part["isize"]),
+        }
+
+    body = store.get(key_series(slug, currency, "full"))
+    if not body:
+        return {"rows": 0, "first_date": None, "bytes": 0, "crc32": 0, "isize": 0}
+    text = inflate_fragments(body)
+    bars = rows_to_bars(decode_rows(text))
+    return {
+        "rows": len(bars),
+        "first_date": bars[0].trade_date.isoformat() if bars else None,
+        "bytes": len(body),
+        "crc32": zlib.crc32(text),
+        "isize": len(text),
+    }
+
 
 
 def last_closed_session(calendar: str | None, now: datetime) -> date | None:
@@ -270,8 +308,10 @@ def update_one(
 
     variants: dict[str, VariantSummary] = {}
     restatements: list[date] = []
+    stored_variants = manifest.get("variants") or {}
     summary, rolled, written = update_variant(
-        store, slug, NATIVE, kept, boundary=boundary, restatements=restatements
+        store, slug, NATIVE, kept, boundary=boundary, restatements=restatements,
+        stored=stored_variants.get(NATIVE),
     )
     if restatements:
         # The provider rewrote history we already hold -- almost always a split, which
@@ -293,7 +333,8 @@ def update_one(
         if not converted:
             continue
         summary, rolled, written = update_variant(
-            store, slug, target, converted, boundary=boundary
+            store, slug, target, converted, boundary=boundary,
+            stored=stored_variants.get(target),
         )
         variants[target] = summary
         res.rolled_year |= rolled

@@ -1,10 +1,17 @@
 // GET /v1/history/{symbol}
 //
-// The hot path, and the one rule 10 is about. The series lives in R2 as two gzip members
-// -- `full` (history to the end of last year) and `recent` (the current year). Because
-// concatenated gzip members are themselves a valid gzip stream (RFC 1952), both bodies
-// are streamed back to back **without decompressing either one**. The edge never parses
-// a price, and CPU stays flat regardless of how many decades the instrument has.
+// The hot path, and the one rule 10 is about. The series lives in R2 as two raw deflate
+// fragments -- `full` (history to the end of last year) and `recent` (the current year).
+// Each ends at a Z_SYNC_FLUSH boundary with no final block, so this function frames them
+// as **one gzip member** by emitting twenty constant-ish bytes around them: a 10-byte
+// header, the two bodies, a 2-byte final block, and an 8-byte trailer copied out of the
+// manifest. Nothing is decompressed and no price is parsed, so CPU stays flat regardless
+// of how many decades the instrument has.
+//
+// It used to concatenate two standalone gzip members, which RFC 1952 permits and HTTP
+// clients do not reliably honour: measured 20 Dec 2026, Chromium decoded only the first
+// member and dropped the current year **without an error**. One member removes the
+// question. See `src/pricedb/history.py` for the writer's side of the contract.
 //
 // Rule 9: this never reads Postgres for the bars. Only the manifest, which is in R2 too.
 
@@ -86,7 +93,20 @@ async function stream(context, url, currency) {
   ]);
   if (!full && !recent) throw notFound(`No stored history for '${symbol}' in ${currency}.`);
 
-  const body = concat(full, recent);
+  // A schema-2 variant records the gzip trailer for full+recent. Its absence means the
+  // instrument has not been re-backfilled yet and its parts are still whole gzip members,
+  // which must be served the old way -- the manifest is written last, so a variant is
+  // never half-migrated. This branch can go once no schema-1 manifest remains.
+  const framed = Number.isInteger(variant.crc32) && Number.isInteger(variant.isize);
+  if (framed && (!full || !recent)) {
+    // Both parts are always written together, so one missing means the manifest and the
+    // bucket disagree. Serving the other alone would hand the client a CRC failure.
+    throw notFound(`Stored history for '${symbol}' in ${currency} is incomplete.`);
+  }
+
+  const body = framed
+    ? frame(full, recent, trailer(variant.crc32, variant.isize))
+    : concat(full, recent);
   // Keyed on the variant actually served, so ?currency=USD and ?currency=native on a
   // USD instrument share one cache entry instead of racing two identical bodies.
   const etag = `W/"${slug}-${stored}-${variant.last_date}-${variant.rows}"`;
@@ -144,7 +164,45 @@ export function isoCurrency(manifest, variant, stored) {
   return variant.currency ?? stored;
 }
 
-/** Join two gzip members into one stream, copying no bytes through the CPU. */
+// A gzip header with no name, no mtime, OS=unknown. Identical for every series.
+const GZIP_HEADER = new Uint8Array([0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 3]);
+
+/** The ten bytes that close a gzip member: a final empty block, then CRC32 and size. */
+export function trailer(crc32, isize) {
+  const out = new Uint8Array(10);
+  out[0] = 0x03; // BFINAL=1, fixed Huffman, immediate end-of-block
+  out[1] = 0x00;
+  const view = new DataView(out.buffer);
+  view.setUint32(2, crc32 >>> 0, true); // little-endian, per RFC 1952
+  view.setUint32(6, isize >>> 0, true);
+  return out;
+}
+
+/**
+ * Wrap the two deflate fragments in gzip framing, as a stream.
+ *
+ * Twenty bytes of work and two pipes. The fragment bodies are never read into memory and
+ * never pass through the CPU, which is what keeps this inside the 10 ms budget for a
+ * series of any length.
+ */
+function frame(full, recent, tail) {
+  const { readable, writable } = new IdentityTransformStream();
+  (async () => {
+    // getWriter() and pipeTo() both lock the writable, so the lock is handed back
+    // between them. Not awaited: the response is already on its way out.
+    const head = writable.getWriter();
+    await head.write(GZIP_HEADER);
+    head.releaseLock();
+    await full.body.pipeTo(writable, { preventClose: true });
+    await recent.body.pipeTo(writable, { preventClose: true });
+    const end = writable.getWriter();
+    await end.write(tail);
+    await end.close();
+  })();
+  return readable;
+}
+
+/** Join two standalone gzip members. Schema 1 only -- see the note at the call site. */
 function concat(full, recent) {
   if (!full) return recent.body;
   if (!recent) return full.body;

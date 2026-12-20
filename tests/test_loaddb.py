@@ -6,13 +6,12 @@ work, and flag reloading must not accumulate duplicates.
 
 from __future__ import annotations
 
-import gzip
 import json
 from datetime import date, timedelta
 from decimal import Decimal as D
 
 from pricedb import db, loaddb
-from pricedb.history import encode_rows, key_series
+from pricedb.history import deflate_fragment, encode_rows, key_series
 from pricedb.models import DailyBar
 from pricedb.storage import LocalStore
 
@@ -28,7 +27,7 @@ def _bars(n: int, start_year: int = 2020) -> list[DailyBar]:
 
 def _store(tmp_path, slug: str, bars: list[DailyBar]) -> LocalStore:
     store = LocalStore(str(tmp_path))
-    store.put(key_series(slug, "native", "full"), gzip.compress(encode_rows(bars), mtime=0),
+    store.put(key_series(slug, "native", "full"), deflate_fragment(encode_rows(bars)),
               content_type="application/x-ndjson", content_encoding="gzip")
     return store
 

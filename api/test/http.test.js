@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFile } from "node:fs/promises";
+import zlib from "node:zlib";
 
 import {
   ApiError, STORED_ENCODING, TTL, cacheKey, readCurrency, readDate, readLimit,
@@ -11,7 +12,9 @@ import {
 } from "../lib/http.js";
 import { SLUG_FORM, splitSymbol } from "../lib/instruments.js";
 import { summarise } from "../functions/v1/health.js";
-import { available, isoCurrency, variantName } from "../functions/v1/history/[symbol].js";
+import {
+  available, isoCurrency, trailer, variantName,
+} from "../functions/v1/history/[symbol].js";
 import { present as presentAction } from "../functions/v1/actions/[symbol].js";
 
 const u = (qs) => new URL(`https://example.test/v1/thing${qs}`);
@@ -358,4 +361,50 @@ test("the history endpoint declares no content-encoding of its own", async () =>
   );
   assert.ok(!/"content-encoding"\s*:/.test(src));
   assert.ok(src.includes("[STORED_ENCODING]: \"gzip\""));
+});
+
+// -- gzip framing --------------------------------------------------------------------
+//
+// The edge wraps two raw deflate fragments in gzip framing. Node's zlib stands in for the
+// client's decoder here, which is the point: the bug this format replaced was a decoder
+// disagreement, not a bug in our own arithmetic.
+
+const fragment = (text) =>
+  zlib.deflateRawSync(Buffer.from(text), {
+    level: 9,
+    finishFlush: zlib.constants.Z_SYNC_FLUSH, // no final block -- appendable
+  });
+
+const GZIP_HEADER = Buffer.from([0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 3]);
+
+test("framed fragments gunzip as one member", () => {
+  const a = '["2025-12-31",1,2,3,4,5,6]\n';
+  const b = '["2026-12-18",7,8,9,10,11,12]\n';
+  const text = a + b;
+  const body = Buffer.concat([
+    GZIP_HEADER,
+    fragment(a),
+    fragment(b),
+    Buffer.from(trailer(zlib.crc32(Buffer.from(text)), text.length)),
+  ]);
+
+  assert.equal(zlib.gunzipSync(body).toString(), text);
+  // And both rows survive -- the failure the old format produced was a short series,
+  // not a corrupt one, so asserting only "it decodes" would have passed back then too.
+  assert.equal(zlib.gunzipSync(body).toString().trim().split("\n").length, 2);
+});
+
+test("a wrong trailer is caught rather than silently truncating", () => {
+  const text = '["2026-12-18",1,2,3,4,5,6]\n';
+  const body = Buffer.concat([
+    GZIP_HEADER,
+    fragment(text),
+    Buffer.from(trailer(0xdeadbeef, text.length)),
+  ]);
+  // zlib words a CRC mismatch as "incorrect data check".
+  assert.throws(() => zlib.gunzipSync(body), /incorrect data check/i);
+});
+
+test("the trailer is little-endian, which is the easy byte order to get wrong", () => {
+  assert.equal(Buffer.from(trailer(0x12345678, 1000)).toString("hex"), "030078563412e8030000");
 });

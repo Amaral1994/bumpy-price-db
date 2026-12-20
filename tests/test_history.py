@@ -1,13 +1,16 @@
 import gzip
 import json
+import zlib
 from datetime import date
 from decimal import Decimal as D
 
 from pricedb.history import (
     NATIVE,
     decode_rows,
+    deflate_fragment,
     encode_rows,
-    gzip_bytes,
+    gzip_stream,
+    inflate_fragments,
     key_series,
     read_series,
     split_by_year,
@@ -44,15 +47,47 @@ def test_encode_is_empty_for_no_bars():
     assert encode_rows([]) == b""
 
 
-def test_gzip_is_deterministic():
+def test_fragments_are_deterministic():
     """Identical content must produce identical bytes, or every EOD run burns R2 writes."""
-    assert gzip_bytes(b"same") == gzip_bytes(b"same")
+    assert deflate_fragment(b"same") == deflate_fragment(b"same")
 
 
-def test_concatenated_gzip_members_form_one_stream():
-    """RFC 1952. This is what lets the edge stream full+recent with zero decompression."""
-    a, b = gzip_bytes(b"first\n"), gzip_bytes(b"second\n")
-    assert gzip.decompress(a + b) == b"first\nsecond\n"
+def test_fragments_frame_as_ONE_gzip_member():
+    """The whole point of the format: concatenated *members* are not portable.
+
+    Two standalone gzip members are a legal stream under RFC 1952 and Chromium still
+    decoded only the first, silently dropping the current year. A single member leaves
+    nothing for a decoder to disagree about.
+    """
+    a, b = deflate_fragment(b"first\n"), deflate_fragment(b"second\n")
+    text = b"first\nsecond\n"
+    stream = gzip_stream(a + b, zlib.crc32(text), len(text))
+
+    assert gzip.decompress(stream) == text
+    # Strictly one member: a decoder that stops at the first final block sees everything.
+    d = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    assert d.decompress(stream) == text
+    assert d.eof and d.unused_data == b""
+
+
+def test_the_crc_can_be_extended_without_rereading_full():
+    """What lets an EOD run write a correct trailer having read only `recent`."""
+    full, recent = b"old\n", b"new\n"
+    assert zlib.crc32(recent, zlib.crc32(full)) == zlib.crc32(full + recent)
+
+
+def test_an_empty_recent_fragment_still_frames():
+    """January, and any instrument whose series ends before this year."""
+    full = b"only\n"
+    stream = gzip_stream(
+        deflate_fragment(full) + deflate_fragment(b""), zlib.crc32(full), len(full)
+    )
+    assert gzip.decompress(stream) == full
+
+
+def test_fragments_round_trip_through_inflate():
+    assert inflate_fragments(deflate_fragment(b"a\n"), deflate_fragment(b"b\n")) == b"a\nb\n"
+    assert inflate_fragments(None, None) == b""
 
 
 def test_split_by_year():

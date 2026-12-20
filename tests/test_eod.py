@@ -1,10 +1,17 @@
+import json
 import threading
 import time
 from datetime import UTC, date, datetime
 from decimal import Decimal as D
 
 from pricedb.eod import merge_bars, restated, update_variant
-from pricedb.history import NATIVE, key_series, read_series, write_variant
+from pricedb.history import (
+    NATIVE,
+    inflate_fragments,
+    key_series,
+    read_series,
+    write_variant,
+)
 from pricedb.models import DailyBar
 from pricedb.storage.local import LocalStore
 
@@ -69,10 +76,9 @@ def test_year_rollover_moves_last_years_bars_into_full(tmp_path):
     assert [r[0] for r in rows] == ["2025-05-01", "2026-06-01", "2027-01-04"]
 
     # recent now holds 2027 alone; everything older is in full.
-    import gzip
 
     from pricedb.history import decode_rows
-    recent = decode_rows(gzip.decompress(store.get(key_series("s", NATIVE, "recent"))))
+    recent = decode_rows(inflate_fragments(store.get(key_series("s", NATIVE, "recent"))))
     assert [r[0] for r in recent] == ["2027-01-04"]
 
 
@@ -483,3 +489,59 @@ def test_the_run_flags_a_restatement_and_names_where_it_starts(tmp_path):
         boundary=2026, restatements=sink,
     )
     assert sink == [date(2026, 12, 17)]
+
+
+def test_eod_trailer_decodes_as_one_gzip_member(tmp_path):
+    """The end-to-end contract: what EOD leaves behind must gunzip exactly.
+
+    The trailer is the fragile part of the format -- the edge appends eight bytes it
+    never verifies, and `update_variant` builds them by extending `full`'s stored CRC
+    rather than by reading the series back. A wrong CRC surfaces as a corrupt download
+    for every client at once, so this asserts against a real decoder rather than against
+    our own arithmetic.
+    """
+    import gzip
+
+    from pricedb.history import gzip_stream, key_manifest, write_manifest
+
+    store = LocalStore(tmp_path)
+    deep = [bar(date(y, 6, 1), f"{100 + y % 7}") for y in range(2010, 2026)]
+    first = write_variant(store, "s", NATIVE, deep + [bar(date(2026, 1, 2), "7")], boundary=2026)
+    write_manifest(
+        store, "s", symbol="S.XNAS", native_currency="USD", price_unit="major",
+        source="yahoo", variants={NATIVE: first},
+    )
+    stored = json.loads(store.get(key_manifest("s")))["variants"][NATIVE]
+
+    summary, _, _ = update_variant(
+        store, "s", NATIVE, [bar(date(2026, 1, 5), "8")], boundary=2026, stored=stored,
+    )
+
+    body = gzip_stream(
+        store.get(key_series("s", NATIVE, "full")) + store.get(key_series("s", NATIVE, "recent")),
+        summary.crc32,
+        summary.isize,
+    )
+    text = gzip.decompress(body)          # raises BadGzipFile on a wrong CRC or length
+    assert text.decode().strip().split("\n")[-1].startswith('["2026-01-05"')
+    assert len(text.decode().strip().split("\n")) == summary.rows == len(deep) + 2
+    assert summary.rows == 18
+
+
+def test_eod_reads_full_only_when_the_manifest_cannot_tell_it(tmp_path):
+    """Schema 1 left no CRC, so the first run after the migration pays one read."""
+    store = LocalStore(tmp_path)
+    write_variant(store, "s", NATIVE, [bar(date(2025, 6, 1), "5")], boundary=2026)
+
+    reads: list[str] = []
+    real_get = store.get
+    store.get = lambda key: (reads.append(key), real_get(key))[1]  # type: ignore[method-assign]
+
+    update_variant(store, "s", NATIVE, [bar(date(2026, 1, 5), "8")], boundary=2026,
+                   stored={"rows": 1, "first_date": "2025-06-01",
+                           "full": {"bytes": 9, "rows": 1, "crc32": 1, "isize": 2}})
+    assert not any("full" in k for k in reads), "the manifest already said everything"
+
+    reads.clear()
+    update_variant(store, "s", NATIVE, [bar(date(2026, 1, 6), "9")], boundary=2026, stored=None)
+    assert any("full" in k for k in reads), "no manifest facts -- it must fall back"
