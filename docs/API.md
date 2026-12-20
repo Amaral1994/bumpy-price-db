@@ -116,7 +116,27 @@ Asking for an instrument's **own** currency is the same as asking for `native`:
 stored as separate files, so there is no duplicate USD copy of a USD instrument to serve.
 
 Served as **gzipped NDJSON**, one bar per line, streamed from R2 without decompression.
-Clients should send `Accept-Encoding: gzip` and let the HTTP layer handle it.
+The response carries `content-encoding: gzip`, so the HTTP layer undoes it and
+`response.text()` gives you NDJSON.
+
+> ### ⚠️ Check `x-rows` against the number of rows you parsed
+>
+> The body is **two concatenated gzip members** — the series is stored as one file per
+> finished year-set plus one for the current year, and RFC 1952 makes the concatenation a
+> valid gzip stream. Not every HTTP stack agrees: some decode only the first member and
+> stop, which drops the **current year** and raises no error.
+>
+> Measured 20 Dec 2026 on `MSFT.XNAS`, 10,272 rows:
+>
+> | client | rows delivered | signal |
+> |---|---|---|
+> | Node 22 `fetch` / undici | 10,272 | correct |
+> | Chromium `fetch` | **10,029** | **none — silent** |
+> | `curl --compressed` | 10,029 | exits 23 |
+>
+> The truncated series ends on 31 December of last year while `x-last-date` still reports
+> today, so **comparing `x-rows` to your parsed count, or `x-last-date` to your last row,
+> detects it reliably.** Treat a mismatch as a fetch failure, not as a short history.
 
 ```
 ["2026-12-17",247.1,249.0,246.2,248.3,248.3,41203100]
@@ -165,6 +185,7 @@ Response headers carry the range metadata:
 ```
 x-first-date: 1999-01-04     the first date available for THIS currency variant
 x-last-date:  2026-12-18
+x-rows:       10272          rows in the stored series -- compare with what you parsed
 x-currency:   EUR            ISO code of the prices in the body, never "native"
 x-variant:    EUR            which stored series answered -- "native" for a native hit
 x-source:     yahoo

@@ -3,9 +3,11 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { readFile } from "node:fs/promises";
 
 import {
-  ApiError, TTL, cacheKey, readCurrency, readDate, readLimit, rejectUnknown,
+  ApiError, STORED_ENCODING, TTL, cacheKey, readCurrency, readDate, readLimit,
+  rejectUnknown, reseal,
 } from "../lib/http.js";
 import { SLUG_FORM, splitSymbol } from "../lib/instruments.js";
 import { summarise } from "../functions/v1/health.js";
@@ -303,4 +305,57 @@ test("amounts and ratios stay strings, so a third does not become a double", () 
   const out = presentAction({ kind: "split", ex_date: "2019-05-01", ratio: "0.33333333" });
   assert.equal(typeof out.ratio, "string");
   assert.equal(out.ratio, "0.33333333");
+});
+
+// -- pre-compressed passthrough ------------------------------------------------------
+//
+// The app could not read /v1/history at all until 20 Dec 2026: the runtime compresses a
+// body to match its `content-encoding` header instead of trusting it, so declaring gzip
+// produced gzip-in-gzip, and `Accept-Encoding: identity` had the header stripped. These
+// pin the header contract that `encodeBody: "manual"` depends on.
+
+const sealed = (headers) => new Response("body", { headers });
+
+test("reseal turns the sidecar into content-encoding", () => {
+  const out = reseal(sealed({ [STORED_ENCODING]: "gzip" }));
+  assert.equal(out.headers.get("content-encoding"), "gzip");
+});
+
+test("reseal strips the sidecar so clients never see the internal marker", () => {
+  const out = reseal(sealed({ [STORED_ENCODING]: "gzip" }));
+  assert.equal(out.headers.get(STORED_ENCODING), null);
+});
+
+test("reseal leaves an uncompressed response without a content-encoding", () => {
+  const out = reseal(sealed({ "content-type": "application/json" }));
+  assert.equal(out.headers.get("content-encoding"), null);
+  assert.equal(out.headers.get("content-type"), "application/json");
+});
+
+test("reseal applies overrides, which is how x-cache is stamped", () => {
+  const out = reseal(sealed({ [STORED_ENCODING]: "gzip" }), { "x-cache": "HIT" });
+  assert.equal(out.headers.get("x-cache"), "HIT");
+  assert.equal(out.headers.get("content-encoding"), "gzip");
+});
+
+test("reseal keeps status and the other headers intact", () => {
+  const res = new Response("body", {
+    status: 200,
+    headers: { [STORED_ENCODING]: "gzip", etag: 'W/"abc"', "x-first-date": "1986-03-13" },
+  });
+  const out = reseal(res, { "x-cache": "MISS" });
+  assert.equal(out.status, 200);
+  assert.equal(out.headers.get("etag"), 'W/"abc"');
+  assert.equal(out.headers.get("x-first-date"), "1986-03-13");
+});
+
+test("the history endpoint declares no content-encoding of its own", async () => {
+  // It must emit the sidecar only: a literal `content-encoding: gzip` here is what the
+  // runtime double-compresses, and it is the bug the app reported.
+  const src = await readFile(
+    new URL("../functions/v1/history/[symbol].js", import.meta.url),
+    "utf8",
+  );
+  assert.ok(!/"content-encoding"\s*:/.test(src));
+  assert.ok(src.includes("[STORED_ENCODING]: \"gzip\""));
 });

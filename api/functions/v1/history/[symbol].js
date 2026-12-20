@@ -9,8 +9,8 @@
 // Rule 9: this never reads Postgres for the bars. Only the manifest, which is in R2 too.
 
 import {
-  CORS, TTL, errorResponse, json, notFound, readCurrency, readDate, rejectUnknown,
-  withCache,
+  CORS, STORED_ENCODING, TTL, errorResponse, json, notFound, readCurrency, readDate,
+  rejectUnknown, withCache,
 } from "../../../lib/http.js";
 
 export async function onRequestOptions() {
@@ -94,13 +94,22 @@ async function stream(context, url, currency) {
   return new Response(body, {
     headers: {
       "content-type": "application/x-ndjson; charset=utf-8",
-      "content-encoding": "gzip",
+      // NOT `content-encoding` -- the runtime would compress these bytes a second time.
+      // `withCache` reseals this into `content-encoding: gzip` with `encodeBody:
+      // "manual"`, which is the only combination that passes stored gzip through intact.
+      [STORED_ENCODING]: "gzip",
       "cache-control": `public, max-age=${ttlFor(new Date())}`,
       etag,
       // Each variant has its own first_date: converted series cannot start before the
       // FX data does (1999-01-04), so this is NOT a property of the instrument.
       "x-first-date": variant.first_date ?? "",
       "x-last-date": variant.last_date ?? "",
+      // How many rows the stored series holds. A client MUST check this against the
+      // number it parsed: the body is two concatenated gzip members (RFC 1952) and some
+      // HTTP stacks decode only the first, which drops the current year **silently**.
+      // Measured 20 Dec 2026 on MSFT (10,272 rows): Node/undici returns all of them,
+      // Chromium returns 10,029 with no error, curl returns 10,029 and exits 23.
+      "x-rows": String(variant.rows ?? ""),
       // The ISO code of what is in the body. The native variant records the literal
       // string "native", which is not a currency -- report the real code instead, so a
       // client never has to ask a second endpoint what "native" meant.

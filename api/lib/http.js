@@ -6,7 +6,7 @@ export const CORS = {
   "access-control-allow-methods": "GET, OPTIONS",
   "access-control-allow-headers": "if-none-match, accept-encoding",
   "access-control-expose-headers":
-    "x-first-date, x-last-date, x-currency, x-source, x-cache, etag",
+    "x-first-date, x-last-date, x-rows, x-currency, x-variant, x-source, x-cache, etag",
 };
 
 // Edge TTLs, in seconds. These are the table in docs/API.md; keep them in step.
@@ -80,6 +80,44 @@ export function json(body, { status = 200, ttl = 0, headers = {} } = {}) {
 }
 
 /**
+ * Marks a response whose body is **already** compressed.
+ *
+ * Setting `content-encoding: gzip` alone does not work, and the reason is not obvious:
+ * the Workers runtime compresses a response body to match its `content-encoding` header
+ * rather than trusting that the body already matches it. Measured 20 Dec 2026 on
+ * `/v1/history/MSFT.XNAS`, the default `encodeBody: "automatic"` produced
+ *   - `Accept-Encoding: gzip`     -> gzip(stored gzip), 212,444 bytes, header present
+ *   - `Accept-Encoding: identity` -> the stored gzip verbatim, header **stripped**
+ * so a client that undid transport encoding was left holding gzip bytes either way and
+ * `response.text()` returned binary. `encodeBody: "manual"` tells the runtime the body
+ * is pre-encoded and to pass the bytes and the header through untouched.
+ *
+ * The sidecar header exists because `encodeBody` is a `ResponseInit` option, not a
+ * property of a `Response`: every re-wrap (`new Response(res.body, res)`) silently drops
+ * it, and `withCache` re-wraps twice. Carrying the fact in a header is what survives a
+ * round trip through the Cache API. It is stripped before the response leaves the edge.
+ */
+export const STORED_ENCODING = "x-stored-encoding";
+
+/**
+ * Re-wrap a response, restoring pre-encoded status and applying header overrides.
+ *
+ * Rule 10: this touches headers only. The body is passed through as the same stream.
+ */
+export function reseal(response, overrides = {}) {
+  const headers = new Headers(response.headers);
+  for (const [name, value] of Object.entries(overrides)) headers.set(name, value);
+
+  const stored = headers.get(STORED_ENCODING);
+  const init = { status: response.status, statusText: response.statusText, headers };
+  if (!stored) return new Response(response.body, init);
+
+  headers.set("content-encoding", stored);
+  headers.delete(STORED_ENCODING);
+  return new Response(response.body, { ...init, encodeBody: "manual" });
+}
+
+/**
  * Cache-aside around the Cache API, verified working on *.pages.dev (smoke test,
  * 19 Dec 2026). The key deliberately drops the scheme and host so that moving to a
  * custom domain does not invalidate the whole cache, and keeps the query string
@@ -95,26 +133,21 @@ export function cacheKey(url) {
 
 export async function withCache(context, ttl, produce) {
   const { request, waitUntil } = context;
-  if (!ttl) return produce();
+  if (!ttl) return reseal(await produce());
 
   const cache = caches.default;
   const key = cacheKey(request.url);
 
   const hit = await cache.match(key);
-  if (hit) {
-    const out = new Response(hit.body, hit);
-    out.headers.set("x-cache", "HIT");
-    return conditional(request, out);
-  }
+  if (hit) return conditional(request, reseal(hit, { "x-cache": "HIT" }));
 
   const fresh = await produce();
   if (fresh.status === 200) {
     // clone() before the body is consumed; put() runs after the response is sent.
     waitUntil(cache.put(key, fresh.clone()));
   }
-  const out = new Response(fresh.body, fresh);
-  out.headers.set("x-cache", "MISS");
-  return conditional(request, out);
+  // clone() above kept the sidecar, so the cached entity can be resealed on a HIT.
+  return conditional(request, reseal(fresh, { "x-cache": "MISS" }));
 }
 
 /** 304 on a matching ETag: history changes once a day, so this is nearly always free. */
