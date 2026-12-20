@@ -119,24 +119,20 @@ Served as **gzipped NDJSON**, one bar per line, streamed from R2 without decompr
 The response carries `content-encoding: gzip`, so the HTTP layer undoes it and
 `response.text()` gives you NDJSON.
 
-> ### ⚠️ Check `x-rows` against the number of rows you parsed
+> ### Check `x-rows` against the number of rows you parsed
 >
-> The body is **two concatenated gzip members** — the series is stored as one file per
-> finished year-set plus one for the current year, and RFC 1952 makes the concatenation a
-> valid gzip stream. Not every HTTP stack agrees: some decode only the first member and
-> stop, which drops the **current year** and raises no error.
+> One comparison, and it catches every way a transfer can come back short. Treat a
+> mismatch as a fetch failure and retry, not as a short history — `x-last-date` tells you
+> what the last row should be, so a truncated series is always distinguishable from a
+> genuinely brief one.
 >
-> Measured 20 Dec 2026 on `MSFT.XNAS`, 10,272 rows:
->
-> | client | rows delivered | signal |
-> |---|---|---|
-> | Node 22 `fetch` / undici | 10,272 | correct |
-> | Chromium `fetch` | **10,029** | **none — silent** |
-> | `curl --compressed` | 10,029 | exits 23 |
->
-> The truncated series ends on 31 December of last year while `x-last-date` still reports
-> today, so **comparing `x-rows` to your parsed count, or `x-last-date` to your last row,
-> detects it reliably.** Treat a mismatch as a fetch failure, not as a short history.
+> This is not hypothetical. Until 20 Dec 2026 the body was **two concatenated gzip
+> members**, which RFC 1952 makes a valid stream and HTTP clients disagree about: on
+> `MSFT.XNAS` (10,272 rows) Node returned all of them, **Chromium returned 10,029 and
+> raised nothing**, and curl returned 10,029 and exited 23. The 243 rows lost were the
+> current year. The body is now a **single gzip member**, so there is nothing left for a
+> decoder to disagree about — but the check costs one integer comparison and the failure
+> it guards against is silent, which is a bad trade to skip.
 
 ```
 ["2026-12-17",247.1,249.0,246.2,248.3,248.3,41203100]

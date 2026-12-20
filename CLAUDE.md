@@ -13,12 +13,15 @@ conflict, this file wins — it carries the corrections found during the P0 rese
 
 - **GitHub Actions** (public repo, Python) runs backfill / daily EOD / `*/30` intraday jobs.
 - **Cloudflare R2** is the system of record for history:
-  `history/{instrument_id}/{cur}.full.ndjson.gz` + `.recent.ndjson.gz`, `cur ∈ {native,USD,EUR,GBP}`,
+  `history/{instrument_id}/{cur}.full.ndjson.z` + `.recent.ndjson.z`, `cur ∈ {native,USD,EUR,GBP}`,
   plus `manifest.json`. Split full/recent so an EOD run rewrites only the current year.
   **Measured 10 Dec 2026: 19.8 KB per instrument versus 572 KB for a full rewrite — a 96.5%
   saving.** Note `recent` grows through the year, from ~0 in January to ~20 KB by December, so
-  the earlier "~2 KB" figure was wrong. Concatenated gzip members are a valid gzip stream
-  (RFC 1952), so the read path streams both bodies back to back with **zero decompression**.
+  the earlier "~2 KB" figure was wrong. Each part is a **raw deflate fragment** ending at a
+  Z_SYNC_FLUSH boundary, and the edge frames the pair as **one gzip member** with a 10-byte
+  header, a 2-byte final block and an 8-byte trailer from the manifest — still **zero
+  decompression**. Amended 20 Dec 2026: the parts used to be standalone gzip members, which
+  RFC 1952 makes a valid stream and HTTP clients do not honour (see gotchas).
 - **Supabase Postgres** holds only hot data: `instruments`, `latest_quote`, `daily_prices` (2y),
   `intraday_bars` (5d), `fx_daily`, `fx_latest`, `corporate_actions`, `job_runs`.
 - **Cloudflare Pages Function on `*.pages.dev`** is the public read API. Chosen over a Worker
@@ -192,6 +195,26 @@ Update "Using" as the system grows.
   string prices like the JSON endpoints. The bytes are streamed from R2 untouched (rule
   10), so the wire format is whatever the backfill wrote. Exact as text; parse as decimal,
   not as a double.
+- **Two gzip members are a valid stream and still unusable over HTTP.** RFC 1952 says
+  concatenated members form one gzip file, and the whole full/recent split rested on
+  that. Measured 20 Dec 2026 on `MSFT.XNAS` (10,272 rows): Node/undici returned all
+  10,272, **Chromium returned 10,029 with no error of any kind**, curl returned 10,029
+  and exited 23. The 243 missing rows were the current year — the part a chart is mostly
+  about — and the truncated series ends 31 December while `x-last-date` still reports
+  today. The fix is a **single member**: the parts are now raw deflate fragments flushed
+  with `Z_SYNC_FLUSH` (byte-aligned, no final block) and the edge wraps them in gzip
+  framing. **A format whose correctness depends on the client's decoder looping over
+  members cannot be served by a public API**, however well-specified the format is.
+- **Setting `content-encoding: gzip` on a Workers response does not pass bytes through —
+  it asks the runtime to compress them.** The default is `encodeBody: "automatic"`, under
+  which the runtime treats the body as *un*compressed and re-runs content negotiation:
+  with `Accept-Encoding: gzip` it returned gzip(stored gzip), 212,444 bytes with the
+  inner member byte-identical to the stored object; with `identity` it served the stored
+  gzip and **stripped the header it had just been given**. Either way a client that undid
+  transport encoding was left holding gzip bytes. `encodeBody: "manual"` is the documented
+  control. It is a `ResponseInit` option and **not** a property of a `Response`, so every
+  `new Response(res.body, res)` re-wrap silently drops it — `withCache` re-wraps twice —
+  which is why the fact travels as a sidecar header (`api/lib/http.js`, `reseal`).
 - **The edge cache is per-colo, and `max-age` is exact.** Measured 19 Dec 2026 on
   `pages.dev`: HIT with a rising `age` header to 55 s, MISS precisely at 60 s, so the
   TTLs in `API.md` are honoured literally. But a request from one country HIT an entry
@@ -220,6 +243,15 @@ Update "Using" as the system grows.
   not have been built: dropping a column means decompressing the stream, which rule 10
   forbids. Both closes already ship in every row. **Check that `API.md` and the handlers
   agree whenever either moves** — nothing else does.
+- **`update_variant` was reading the whole series every night to count its rows.** The
+  normal EOD path rewrites `recent` only, and then fetched `full` and ran `decode_rows`
+  over it — twice — purely to report a row count and a first date that the manifest
+  already held. Across four variants that is ~39M `json.loads` per run, on the job that
+  has spent 119 minutes on a pass and been killed by its own timeout once. The manifest
+  now carries `rows`, `bytes`, `crc32` and `isize` for `full`, and the fetch survives
+  only as a fallback for schema-1 variants. **A cost invisible at 50 instruments is the
+  one to re-measure after scaling** — the same lesson as the per-symbol `period="max"`
+  fetch, which this sat beside for two weeks.
 - **GitHub cron is best-effort.** 10–30 min delays and outright skipped firings are routine —
   hence `*/30` during market hours, not hourly, for the ≤60 min freshness goal.
 - **`exchange_calendars` only ships about a year of future sessions** (4.13 ends
@@ -376,6 +408,7 @@ Each phase must end with a working, testable result.
 | P7 correctness pass | ✅ done | 2026-12-19 | Six open items closed. EOD retries *short* series, not only empty ones, and reports `symbols_behind_venue_close`. `market_freshness` reports the stalest instrument + `instruments_behind` (0007). `/v1/history` accepts provider symbols and serves native for a native-currency request. Unchanged R2 PUTs skipped (deterministic gzip), `limit` reaches the load step. **15 wrong-security FIGIs found and remediated** (0008) — see below. 237 Python + 21 edge tests. |
 | P8 hardening | ✅ done | 2026-12-20 | **CI green for the first time** — it had failed all 34 runs since it was added, on two test dependencies never declared in `requirements-dev.txt`; the local venv had both. Unknown query parameters now return 400 rather than being ignored, closing `offset` and the undocumented-but-promised `adjusted` as a class. LSE truncation applied to stored data (14,304 rows). Three wrong catalogue names fixed. 242 Python + 28 edge tests. |
 | P9 app integration | ✅ done | 2026-12-20 | `slug` accepted as a path identifier (it was 404ing, though it is the one immutable id). Corporate actions ingested — **2,235 splits + 92,562 dividends** across 1,646 instruments — and served at `/v1/actions/{symbol}`. **Adjustment basis corrected: `close` is split-adjusted, not raw**, and `eod.restated` now catches the provider rewriting stored history. 256 Python + 35 edge tests. |
+| P10 history encoding | ✅ done | 2026-12-20 | **`/v1/history` was unreadable by any HTTP client.** `content-encoding: gzip` made the runtime compress the stored gzip a *second* time (`encodeBody: "manual"` is the control). Fixing that exposed the worse bug underneath: two concatenated gzip members, of which **Chromium silently decodes only the first** — dropping the current year. History is now one member built from raw deflate fragments; `x-rows` makes a short read detectable. 263 Python + 44 edge tests. |
 
 ### Full universe loaded (19 Dec 2026)
 

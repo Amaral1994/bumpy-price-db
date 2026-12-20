@@ -16,6 +16,10 @@ on:
         description: "Actually delete (unchecked = list only)"
         type: boolean
         default: false
+      superseded:
+        description: "Clean up legacy .ndjson.gz parts instead of orphaned slugs"
+        type: boolean
+        default: false
 
 concurrency:
   group: retire
@@ -49,4 +53,5 @@ jobs:
         run: |
           python -m pricedb.retire \
             --store r2 \
+            ${{ inputs.superseded && '--superseded' || '' }} \
             ${{ inputs.apply && '--apply' || '' }}

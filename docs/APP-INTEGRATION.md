@@ -165,17 +165,25 @@ so the deep history must not come from there.
 
 **R2 object keys** (real examples):
 
-    history/bbg000b9xry4-xnas/native.full.ndjson.gz     everything before the current year
-    history/bbg000b9xry4-xnas/native.recent.ndjson.gz   the current year
+    history/bbg000b9xry4-xnas/native.full.ndjson.z      everything before the current year
+    history/bbg000b9xry4-xnas/native.recent.ndjson.z    the current year
     history/bbg000b9xry4-xnas/manifest.json
 
 `currency ∈ {native, USD, EUR, GBP}`, so **four variants per instrument**, each split into
 `full` + `recent`. The split exists so an EOD run rewrites only the current year:
 **19.8 KB per instrument instead of 572 KB, a 96.5% saving**, measured.
 
-The two parts are served **concatenated**. Concatenated gzip members are a valid gzip
-stream per RFC 1952, so the API streams both bodies back to back with **zero
-decompression** — that's what keeps the read path inside the 10 ms edge CPU budget.
+The two parts are served **concatenated**, as a **single gzip member**. Each part is a raw
+deflate fragment ending at a `Z_SYNC_FLUSH` boundary, so the edge frames the pair with a
+10-byte gzip header, a 2-byte final block and an 8-byte trailer taken from the manifest —
+**zero decompression**, which is what keeps the read path inside the 10 ms edge CPU budget.
+
+> **Corrected 20 Dec 2026.** This used to be two *standalone* gzip members. RFC 1952 does
+> make that a valid stream, but HTTP clients disagree: on `MSFT.XNAS` Node returned all
+> 10,272 rows, **Chromium returned 10,029 and raised nothing**, curl returned 10,029 and
+> exited 23. The rows dropped were the current year. If you tested against the API before
+> 20 Dec and saw a series ending on 31 December of last year, that was this, not your
+> parser. **Compare `x-rows` with the number of rows you parse** — see §5.
 
 **Format: gzipped NDJSON, one positional array per line.** Not Parquet (won't parse in
 10 ms), not CSV, not objects.
@@ -427,15 +435,16 @@ Measured just now:
 | Provider symbol | `ULVR.L`, `BMW.DE` | ✅ accepted |
 | **`slug`** | `bbg000b9xry4-xnas` | ❌ **404** |
 
-Note the trap: `slug` is the only immutable identifier and `/v1/instruments` returns it,
-but it is **not accepted as a path parameter**. So persist `slug` as your durable key and
-send `SYMBOL.MIC` on the wire, or tell me and I'll make the API accept slugs — which is
-probably the right fix and is about ten lines.
+~~Note the trap: `slug` is the only immutable identifier and `/v1/instruments` returns it,
+but it is **not accepted as a path parameter**.~~ **Fixed 20 Dec 2026** — `slug` is now
+accepted wherever `SYMBOL.MIC` is, in either case. Persist `slug` and send it.
 
 ### Response headers on `/v1/history`
 
+    content-encoding: gzip        <- the HTTP layer undoes it; response.text() is NDJSON
     x-first-date: 1999-01-04      <- per currency variant, not per instrument
     x-last-date:  2026-12-18
+    x-rows:       7034            <- compare with what you parsed
     x-currency:   EUR
     x-variant:    EUR
     x-source:     yahoo
@@ -444,6 +453,16 @@ probably the right fix and is about ten lines.
 
 ETags are served and `304` works — use `If-None-Match` and you'll pay nothing for an
 unchanged series.
+
+**`content-encoding: gzip` now travels on a cache hit as well as a miss, and the body is
+gzipped exactly once.** It was not, before 20 Dec 2026: Cloudflare's runtime compresses a
+body to *match* that header rather than trusting it, so a miss served gzip-in-gzip and an
+`identity` request had the header stripped — which is why `response.text()` handed you
+binary whatever you asked for. Nothing on your side was wrong.
+
+**Compare `x-rows` with the number of rows you parse, and treat a mismatch as a fetch
+failure.** One integer comparison, and it is the only guard against a silent short read —
+see §4 for the member-boundary bug it was added for.
 
 ### Parsing — this one bites silently
 

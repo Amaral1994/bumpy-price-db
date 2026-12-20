@@ -66,3 +66,31 @@ def test_an_empty_universe_yields_everything_and_so_must_block_apply(tmp_path):
     _seed(store, ["history/a-xlon/native.full.ndjson.gz",
                   "history/b-xlon/native.full.ndjson.gz"])
     assert set(orphans(store, set())) == {"a-xlon", "b-xlon"}
+
+
+def test_superseded_needs_the_replacement_to_be_there(tmp_path):
+    """The safety property: a legacy part is only deletable once its `.z` exists."""
+    from pricedb.retire import superseded
+
+    store = LocalStore(tmp_path)
+    _seed(store, [
+        # Migrated: both forms present.
+        "history/done-xlon/native.full.ndjson.gz",
+        "history/done-xlon/native.full.ndjson.z",
+        # Not migrated yet -- the only copy of this series.
+        "history/waiting-xlon/native.full.ndjson.gz",
+        # Already clean.
+        "history/new-xlon/native.recent.ndjson.z",
+    ])
+    assert superseded(store) == ["history/done-xlon/native.full.ndjson.gz"]
+
+
+def test_superseded_ignores_everything_outside_history(tmp_path):
+    from pricedb.retire import superseded
+
+    store = LocalStore(tmp_path)
+    _seed(store, [
+        "backups/20261219/instruments.ndjson.gz",
+        "backups/20261219/instruments.ndjson.z",
+    ])
+    assert superseded(store) == []
