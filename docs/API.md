@@ -134,9 +134,20 @@ fixed and will not change within `/v1`:
 Elements 1–3, 5 and 6 may be `null`; the date and close never are.
 
 There is no `adjusted` parameter: **every row carries both closes**, so the choice is
-yours at parse time rather than ours at fetch time. Element 4 is the raw close and
-element 5 the adjusted one. Serving one or the other would mean decompressing the
-stream to drop a column, which is what the 10 ms CPU budget forbids.
+yours at parse time rather than ours at fetch time. Serving one or the other would mean
+decompressing the stream to drop a column, which is what the 10 ms CPU budget forbids.
+
+**What the two closes actually are** — measured, and not what "raw" would suggest:
+
+| | split-adjusted | dividend-adjusted |
+|---|---|---|
+| element 4, `close` | **yes** | no |
+| element 5, `adj_close` | yes | yes |
+
+The source back-adjusts its whole series for splits, so **there is no unadjusted close in
+this dataset**. AAPL's 2020-08-28 close, $499.23 at the time, is served as `124.807503` —
+that is 499.23 divided by the 4-for-1 that followed. None of its five splits appears as a
+cliff. Use `/v1/actions/{symbol}` to adjust *quantities*; the prices are already done.
 
 **Parse the numbers as decimals, not as doubles.** They are written as exact decimal
 literals, so the bytes are precise — but `JSON.parse` and friends hand you IEEE doubles,
@@ -183,6 +194,34 @@ US stock returns `x-currency: USD` with `x-variant: native`.
 
 Timestamps are **UTC**, not exchange-local. Convert for display using the instrument's
 `timezone`.
+
+### `GET /v1/actions/{symbol}`
+
+Splits and dividends for one instrument, oldest first.
+
+| Parameter | | |
+|---|---|---|
+| `kind` | optional | `all` (default), `split`, `dividend` |
+| `from`, `to` | optional | ISO dates, filtering on `ex_date` |
+
+```jsonc
+// GET /v1/actions/AAPL.XNAS?kind=split
+{"symbol":"AAPL","slug":"bbg000b9xry4-xnas","currency":"USD",
+ "actions":[{"kind":"split","ex_date":"2020-08-31","ratio":"4.00000000"}]}
+
+// GET /v1/actions/AAPL.XNAS?kind=dividend&from=2026-01-01
+{"actions":[{"kind":"dividend","ex_date":"2026-11-12","amount":"0.270000","currency":"USD"}]}
+```
+
+`ratio` is new/old. A split carries a ratio and no currency; a dividend carries an amount
+and its currency. Both are decimal strings, for the reason in the note above — a 1-for-3
+reverse split is `0.33333333`.
+
+**You do not need these to correct the price series.** `close` is already split-adjusted
+(see `/v1/history` above). They are here so a *position* can be adjusted: a ledger holding
+10 shares before a 4-for-1 holds 40 after, and only the action tells you that.
+
+Refreshed weekly. Splits are retroactive and rare, so a day-old answer is still right.
 
 ### `GET /v1/fx`
 

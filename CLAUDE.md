@@ -375,6 +375,7 @@ Each phase must end with a working, testable result.
 | P6 monitoring & docs | ✅ done | 2026-12-19 | `housekeeping.py` (nightly metadata backup to `backups/{date}/` + prune of `job_runs`/`intraday_bars`/old run summaries) and `monitor.yml` (polls `/v1/health` twice daily, opens one deduplicated issue). Failure reporting is a step **inside** each scheduled job, not a `workflow_run` listener (rule 2). README rewritten for a non-expert. **Live run: backed up 4 tables, 4.9 KB.** 184 tests. |
 | P7 correctness pass | ✅ done | 2026-12-19 | Six open items closed. EOD retries *short* series, not only empty ones, and reports `symbols_behind_venue_close`. `market_freshness` reports the stalest instrument + `instruments_behind` (0007). `/v1/history` accepts provider symbols and serves native for a native-currency request. Unchanged R2 PUTs skipped (deterministic gzip), `limit` reaches the load step. **15 wrong-security FIGIs found and remediated** (0008) — see below. 237 Python + 21 edge tests. |
 | P8 hardening | ✅ done | 2026-12-20 | **CI green for the first time** — it had failed all 34 runs since it was added, on two test dependencies never declared in `requirements-dev.txt`; the local venv had both. Unknown query parameters now return 400 rather than being ignored, closing `offset` and the undocumented-but-promised `adjusted` as a class. LSE truncation applied to stored data (14,304 rows). Three wrong catalogue names fixed. 242 Python + 28 edge tests. |
+| P9 app integration | ✅ done | 2026-12-20 | `slug` accepted as a path identifier (it was 404ing, though it is the one immutable id). Corporate actions ingested — **2,235 splits + 92,562 dividends** across 1,646 instruments — and served at `/v1/actions/{symbol}`. **Adjustment basis corrected: `close` is split-adjusted, not raw**, and `eod.restated` now catches the provider rewriting stored history. 256 Python + 35 edge tests. |
 
 ### Full universe loaded (19 Dec 2026)
 
@@ -447,37 +448,10 @@ progresses and a schedule firing ahead of the backfill does nothing. Verified 18
       custom domain to meet its latency target and the `API.md` TTL table is
       implementable as written. The P0 finding that `cache.put()` is a no-op on
       `workers.dev` is what made this worth proving rather than assuming.
-- [ ] **Will the mobile app also use Supabase?** If yes, both free project slots are consumed and
-      there is no staging project — dev becomes local Postgres in Docker. The schema already
-      creates the `anon` role when absent, so it applies to a bare Postgres unchanged.
-- [x] **Apply `0001_init.sql` to a real database.** Done 18 Dec 2026 via `migrate.yml`.
-      11 tables (the 10 plus `schema_migrations`), **RLS verified on every one** —
-      `apply_migrations.py` creates its own tracking table, which had missed the
-      migration's RLS block and was therefore readable by the anon key.
-- [x] **Reconcile `currency` and `price_unit` against the price source.** Done in P2: the backfill
-      takes the unit from the source's own currency string and raises `unit_suspect` on
-      disagreement. No corrections fired across the 50-instrument run, so the seeded XLON rows
-      are correct — but see the LSE ETF gotcha before widening the universe.
-- [x] **Pre-1999 LSE history — settled 19 Dec 2026, option (c): truncate only the
-      affected instruments.** Blanket truncation was rejected on measurement: 115 XLON
-      instruments carry pre-1999 history totalling **267,712 rows**, but only 15 were
-      affected and `COA`/`ULVR`/`BA` held **91% of all 282 bad points**. Cutting
-      everything would have destroyed a quarter of a million good rows to fix 282.
-
-      Three findings narrowed it further. Three instruments had bad points *after* 1999
-      (ULVR to 1999-05-04), so a flat 1999 floor would not have worked. **`adj_close`
-      jumps identically to `close` at every bad point**, which is the test separating
-      corruption from a split — a real split leaves the adjusted series continuous — and
-      no split was found. And only *extreme* (>2.5× or <0.4×) or *reversing* moves are
-      corruption; a moderate one-way move that holds is plausible price action, so
-      `BTRW`, `GDWN` and `PAG` were dropped from the list entirely (truncating BTRW would
-      have cost 3,570 rows to erase one 1.86× move).
-
-      Result: `HISTORY_FLOOR` in `backfill.py`, 12 instruments, **14,304 rows removed of
-      9.77M (0.15%)**. Verified live — 9 of 12 now show zero >50% moves, and COA, HILS
-      and KGF keep exactly the one moderate move each that was deliberately retained and
-      flagged under rule 6. `check_floors` fails the backfill if a key names a slug the
-      universe no longer has.
+- [x] **The app does not use Supabase — answered 20 Dec 2026.** It is local-first
+      (expo-sqlite + Drizzle on device, no auth, no accounts, no sync) and consumes only
+      the read API. **The second project slot is free**, so a staging project is possible
+      after all; the app session will say before that changes.
 - [ ] **`name` is inconsistently sourced, and three were wrong.** Checked 19 Dec 2026
       against OpenFIGI for all 1,646 rows: 77 names score below 0.45 against the official
       one, but **most of those are the seed being *better*** — "LVMH" and "BBVA" beat
