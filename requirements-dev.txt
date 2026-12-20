@@ -1,3 +1,12 @@
 -r requirements.txt
 pytest>=8.3
 ruff>=0.8
+# Parses every migration's SQL in tests/test_db.py. It was imported there since P3 but
+# never declared, so CI failed at collection on all 34 runs while the local venv -- which
+# happened to have it -- reported a green suite. A test dependency that only one machine
+# has is worse than no test.
+pglast>=8.9
+# Reads the workflow YAML in tests/test_housekeeping.py. Imported inside the test bodies
+# rather than at module scope, so it fails at run time instead of at collection -- which
+# is why it stayed hidden behind the pglast error above.
+PyYAML>=6.0
