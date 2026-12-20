@@ -408,7 +408,7 @@ Each phase must end with a working, testable result.
 | P7 correctness pass | ✅ done | 2026-12-19 | Six open items closed. EOD retries *short* series, not only empty ones, and reports `symbols_behind_venue_close`. `market_freshness` reports the stalest instrument + `instruments_behind` (0007). `/v1/history` accepts provider symbols and serves native for a native-currency request. Unchanged R2 PUTs skipped (deterministic gzip), `limit` reaches the load step. **15 wrong-security FIGIs found and remediated** (0008) — see below. 237 Python + 21 edge tests. |
 | P8 hardening | ✅ done | 2026-12-20 | **CI green for the first time** — it had failed all 34 runs since it was added, on two test dependencies never declared in `requirements-dev.txt`; the local venv had both. Unknown query parameters now return 400 rather than being ignored, closing `offset` and the undocumented-but-promised `adjusted` as a class. LSE truncation applied to stored data (14,304 rows). Three wrong catalogue names fixed. 242 Python + 28 edge tests. |
 | P9 app integration | ✅ done | 2026-12-20 | `slug` accepted as a path identifier (it was 404ing, though it is the one immutable id). Corporate actions ingested — **2,235 splits + 92,562 dividends** across 1,646 instruments — and served at `/v1/actions/{symbol}`. **Adjustment basis corrected: `close` is split-adjusted, not raw**, and `eod.restated` now catches the provider rewriting stored history. 256 Python + 35 edge tests. |
-| P10 history encoding | ✅ done | 2026-12-20 | **`/v1/history` was unreadable by any HTTP client.** `content-encoding: gzip` made the runtime compress the stored gzip a *second* time (`encodeBody: "manual"` is the control). Fixing that exposed the worse bug underneath: two concatenated gzip members, of which **Chromium silently decodes only the first** — dropping the current year. History is now one member built from raw deflate fragments; `x-rows` makes a short read detectable. 263 Python + 44 edge tests. |
+| P10 history encoding | ✅ done | 2026-12-20 | **`/v1/history` was unreadable by any HTTP client.** `content-encoding: gzip` made the runtime compress the stored gzip a *second* time (`encodeBody: "manual"` is the control). Fixing that exposed the worse bug underneath: two concatenated gzip members, of which **Chromium silently decodes only the first** — dropping the current year. History is now one member built from raw deflate fragments; `x-rows` makes a short read detectable. **All 1,646 instruments re-backfilled into the new format and verified one by one** — rows delivered to a real HTTP client equal `x-rows` for every slug. 263 Python + 44 edge tests. |
 
 ### Full universe loaded (19 Dec 2026)
 
@@ -515,3 +515,24 @@ progresses and a schedule firing ahead of the backfill does nothing. Verified 18
       before closing: the item outlived the work by a day.
 - [ ] **Improve Nordic/Belgian resolution.** OMX Stockholm 30 yields 8 of 30 (Swedish share-class
       ticker format) and BEL 20 yields 11 of 21 (stale Wikipedia table).
+- [ ] **The intraday schedule has never once fired.** Checked 20 Dec 2026 against the
+      Actions API: workflow `Intraday` (459859504) has **2 runs, both `workflow_dispatch`**
+      from 18 Dec, and **zero `schedule` events** — Friday 19 Dec should have produced ~28.
+      It is `active`, its cron parses, and it sits on `main`. Monitor (twice daily),
+      housekeeping (daily) and EOD all fire on schedule from the same repo, so this is not
+      repo-level cron being disabled. The consequence is that `latest_quote` is only as
+      fresh as the last EOD run, not the ≤30 min `API.md` implies. **Do not conclude it
+      works from a successful manual dispatch** — that is precisely what the two existing
+      runs are.
+- [ ] **GitHub cron here is late by hours, not minutes.** The only two scheduled EOD runs
+      fired at **01:50 and 01:54 UTC against a `0 23` cron** — ~170 min late, well past the
+      "10–30 min" the gotcha above records. The second EOD cron (`0 12 * * 2-6`) has never
+      fired on its own; every midday run so far was a manual dispatch. Any freshness promise
+      pinned to a wall-clock time needs to assume a multi-hour tail.
+- [ ] **`/v1/health` drops a job once a chattier one outruns it.** It reads the latest **20**
+      `job_runs` rows and collapses them per job (`api/functions/v1/health.js`), so a job
+      writing one row a day disappears behind one writing many. Measured 20 Dec: `eod` is
+      **absent from the response entirely**, in the endpoint whose whole purpose is spotting
+      staleness, and nothing in the payload says a job is missing rather than fine. Same
+      shape as the `db-max-rows` truncation fixed in P5: a silent cap inside the monitor.
+      Needs a per-job latest (a view, as `market_freshness` was) rather than a bigger limit.
