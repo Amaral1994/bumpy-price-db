@@ -30,6 +30,34 @@ export class ApiError extends Error {
 
 export const badRequest = (m) => new ApiError(400, "bad_request", m);
 export const notFound = (m) => new ApiError(404, "not_found", m);
+export const unsupported = (m) => new ApiError(400, "unsupported_parameter", m);
+
+// Cache-buster. Ignored, but allowed everywhere, because the edge keys on the full URL:
+// without an escape hatch, verifying a change means waiting out a 6-hour TTL.
+const CACHE_BUSTER = "_";
+
+/**
+ * Reject query parameters the endpoint does not implement.
+ *
+ * Silently ignoring an unknown parameter has produced a wrong number three times in this
+ * project -- `mic=` for `exchange=`, a limit that covered no lagging venue, and an
+ * `offset=` that returned page 1 while the caller counted it as page 2. Every one was
+ * caught in analysis; the next would be caught by the app. A 400 is cheaper than a plot
+ * that looks plausible.
+ */
+export function rejectUnknown(url, allowed, hints = {}) {
+  const unknown = [];
+  for (const name of url.searchParams.keys()) {
+    if (name === CACHE_BUSTER || allowed.includes(name)) continue;
+    if (!unknown.includes(name)) unknown.push(name);
+  }
+  if (!unknown.length) return;
+  const hint = unknown.map((n) => hints[n]).find(Boolean);
+  throw unsupported(
+    `Unsupported parameter${unknown.length > 1 ? "s" : ""}: ${unknown.join(", ")}. ` +
+      `This endpoint accepts ${allowed.join(", ")}.` + (hint ? ` ${hint}` : ""),
+  );
+}
 
 export function errorResponse(err) {
   const status = err instanceof ApiError ? err.status : 503;

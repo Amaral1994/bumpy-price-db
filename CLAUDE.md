@@ -194,6 +194,21 @@ Update "Using" as the system grows.
   cache key and hits the origin. This cost two confused readings today — once after
   deploying the endpoint, once after truncating the LSE series — both of which first
   looked like the change had failed.
+- **A green local suite proved nothing: CI had never once passed.** 34 runs, 0
+  successes, from the day `ci.yml` was added. `tests/test_db.py` imports `pglast` and
+  `tests/test_housekeeping.py` imports `yaml`, and **neither was in
+  `requirements-dev.txt`** — the local venv happened to have both. Collection died on the
+  runner while `242 passed` here. The first error *masked the second*: the yaml imports
+  sit inside test bodies, not at module scope, so fixing only `pglast` would have left CI
+  red with a different message. Found by building a throwaway venv from
+  `requirements-dev.txt` alone — the only check that models CI. **Run the suite from the
+  declared dependencies, not from the machine that wrote them**, after touching imports.
+- **A documented parameter that was never implemented is worse than an undocumented
+  one.** `/v1/history?adjusted=true` was in `API.md` with a default and a `true` variant;
+  no endpoint ever read it, and the app would have been built against it. It also could
+  not have been built: dropping a column means decompressing the stream, which rule 10
+  forbids. Both closes already ship in every row. **Check that `API.md` and the handlers
+  agree whenever either moves** — nothing else does.
 - **GitHub cron is best-effort.** 10–30 min delays and outright skipped firings are routine —
   hence `*/30` during market hours, not hourly, for the ≤60 min freshness goal.
 - **`exchange_calendars` only ships about a year of future sessions** (4.13 ends
@@ -462,17 +477,22 @@ progresses and a schedule firing ahead of the backfill does nothing. Verified 18
       is — named after its issuer, which a scan confirmed is a one-off among ETFs.
       What remains is a display-quality question: pick the better of the two sources per
       row, or leave it. No price or key is affected, since `name` is not a key.
-- [ ] **`/v1/instruments` silently ignores `offset`.** It pages by `next_cursor`, but an
-      `offset` parameter is accepted and discarded, so `?exchange=XLON&limit=200&offset=200`
-      returns the *same* 200 rows as offset 0 — and a caller that trusts it reads 400
-      instruments where there are 246. **Unknown parameters being ignored rather than
-      rejected has now produced a wrong number three times** (`mic=` instead of
-      `exchange=`, a 60-row limit covering no lagging venue, and this), each time in
-      analysis rather than in the app. Either honour `offset` or reject unrecognised
-      query parameters with a 400; silently ignoring them is the trap.
-- [ ] **Cheap EOD follow-ups.** Gzip output is deterministic (`mtime=0`), so a pass could
-      compare bytes and skip unchanged PUTs — that makes the second daily run nearly free
-      in Class A ops instead of taking it to ~283k/mo. And `limit` reaches only the EOD
-      step, so a 60-instrument test run still pays for a full ~54 min Postgres load.
+- [x] **Unknown query parameters are rejected — done 20 Dec 2026.** `/v1/instruments`
+      accepted `offset` and discarded it, so `?limit=200&offset=200` served the *same*
+      200 rows as offset 0 and a caller reading 400 XLON instruments would find 246.
+      Fixed as the general case rather than the one parameter: `rejectUnknown` in
+      `api/lib/http.js` returns **400 `unsupported_parameter`** naming what the endpoint
+      does accept, applied to all six endpoints, with `offset` pointing at `next_cursor`.
+      `_` is allowed everywhere as a documented cache-buster, because the edge keys on the
+      full URL and verifying a change otherwise means waiting out a 6-hour TTL.
+      **The same pass found `adjusted`**, documented in `API.md` for `/v1/history` with a
+      default and a `true` variant and **never implemented** — strictly worse than
+      `offset`, which at least was undocumented. It cannot be implemented: dropping a
+      column means decompressing the stream. Every row already carries both closes
+      (element 4 raw, element 5 adjusted), so `API.md` now says that instead.
+- [x] **Cheap EOD follow-ups — both done, 19 Dec 2026.** Unchanged `recent` PUTs are
+      skipped by comparing deterministic gzip bytes (`eod.update_variant`), and `limit`
+      now reaches the load step as well as the EOD step (`eod.yml`). Verified in place
+      before closing: the item outlived the work by a day.
 - [ ] **Improve Nordic/Belgian resolution.** OMX Stockholm 30 yields 8 of 30 (Swedish share-class
       ticker format) and BEL 20 yields 11 of 21 (stale Wikipedia table).

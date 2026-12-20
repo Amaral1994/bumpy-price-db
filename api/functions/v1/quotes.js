@@ -5,7 +5,7 @@
 // failing the request -- a portfolio screen should render the 99 names it can.
 
 import {
-  CORS, TTL, badRequest, errorResponse, json, readCurrency, withCache,
+  CORS, TTL, badRequest, errorResponse, json, readCurrency, rejectUnknown, withCache,
 } from "../../lib/http.js";
 import { inList, select } from "../../lib/supabase.js";
 import { splitSymbol } from "../../lib/instruments.js";
@@ -30,6 +30,7 @@ export async function onRequestGet(context) {
 }
 
 export function readSymbols(url) {
+  rejectUnknown(url, ["symbols", "currency"]);
   const raw = (url.searchParams.get("symbols") || "").trim();
   if (!raw) throw badRequest("'symbols' is required: a comma-separated list.");
   const symbols = [...new Set(raw.split(",").map((s) => s.trim()).filter(Boolean))];

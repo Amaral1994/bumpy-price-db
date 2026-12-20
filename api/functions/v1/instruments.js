@@ -4,9 +4,11 @@
 // inserted between pages, and the seed grows.
 
 import {
-  CORS, TTL, badRequest, errorResponse, json, readLimit, withCache,
+  CORS, TTL, badRequest, errorResponse, json, readLimit, rejectUnknown, withCache,
 } from "../../lib/http.js";
 import { select } from "../../lib/supabase.js";
+
+const ALLOWED = ["search", "exchange", "type", "limit", "cursor"];
 
 const FIELDS =
   "id,slug,symbol,name,type,mic,currency,country,first_date,last_date,is_active";
@@ -18,6 +20,9 @@ export async function onRequestOptions() {
 export async function onRequestGet(context) {
   try {
     const url = new URL(context.request.url);
+    rejectUnknown(url, ALLOWED, {
+      offset: "Pages are cursor-based: follow next_cursor from the previous page.",
+    });
     const limit = readLimit(url);
     const params = { select: FIELDS, order: "id.asc", limit: String(limit + 1) };
 

@@ -110,7 +110,6 @@ Daily bars. This is the endpoint the charts use.
 |---|---|---|
 | `from`, `to` | optional | ISO dates; default is the full available range |
 | `currency` | optional | `native` (default), `USD`, `EUR`, `GBP` |
-| `adjusted` | optional | `false` (default) raw close, `true` split/dividend adjusted |
 
 Asking for an instrument's **own** currency is the same as asking for `native`:
 `?currency=USD` on a US stock serves the native series. Only non-native conversions are
@@ -133,6 +132,11 @@ fixed and will not change within `/v1`:
 | date | open | high | low | close | adj_close | volume |
 
 Elements 1–3, 5 and 6 may be `null`; the date and close never are.
+
+There is no `adjusted` parameter: **every row carries both closes**, so the choice is
+yours at parse time rather than ours at fetch time. Element 4 is the raw close and
+element 5 the adjusted one. Serving one or the other would mean decompressing the
+stream to drop a column, which is what the 10 ms CPU budget forbids.
 
 **Parse the numbers as decimals, not as doubles.** They are written as exact decimal
 literals, so the bytes are precise — but `JSON.parse` and friends hand you IEEE doubles,
@@ -245,6 +249,18 @@ It is reported so a partial lag is visible rather than hidden behind an aggregat
 `ETag` and `Last-Modified` are set on every response; send `If-None-Match` and expect
 `304`. History objects change once a day at most, so a conditional request is almost
 always free.
+
+## Unknown parameters are rejected
+
+Any query parameter an endpoint does not implement returns **400 `unsupported_parameter`**,
+naming what it does accept. Accepting and ignoring a parameter is worse than refusing it:
+it returns a plausible answer to a question you did not ask. `?mic=` instead of
+`?exchange=`, and an `?offset=` that quietly served page 1, both produced wrong numbers
+here before this rule existed.
+
+The single exception is `_`, which every endpoint ignores. The edge caches on the full
+URL, so `?_=<anything>` is the documented way to bypass a cache entry -- useful when
+`/v1/history` is holding a 6-hour body you have just replaced.
 
 ## Errors
 

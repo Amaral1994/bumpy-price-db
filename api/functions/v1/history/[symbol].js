@@ -9,7 +9,8 @@
 // Rule 9: this never reads Postgres for the bars. Only the manifest, which is in R2 too.
 
 import {
-  CORS, TTL, errorResponse, json, notFound, readCurrency, readDate, withCache,
+  CORS, TTL, errorResponse, json, notFound, readCurrency, readDate, rejectUnknown,
+  withCache,
 } from "../../../lib/http.js";
 
 export async function onRequestOptions() {
@@ -20,6 +21,9 @@ export async function onRequestGet(context) {
   try {
     const url = new URL(context.request.url);
     const currency = readCurrency(url);
+    rejectUnknown(url, ["currency", "from", "to"], {
+      adjusted: "Every row already carries both: element 4 is close, element 5 is adj_close.",
+    });
     const from = readDate(url, "from");
     const to = readDate(url, "to");
 

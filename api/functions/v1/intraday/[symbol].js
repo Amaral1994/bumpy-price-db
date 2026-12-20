@@ -3,7 +3,9 @@
 // 30-minute bars, last 5 days, native currency. Timestamps are UTC, as stored: the table
 // has one primary key across every venue, so exchange-local times would not be ordered.
 
-import { CORS, TTL, errorResponse, json, withCache } from "../../../lib/http.js";
+import {
+  CORS, TTL, errorResponse, json, rejectUnknown, withCache,
+} from "../../../lib/http.js";
 import { resolve } from "../../../lib/instruments.js";
 import { select } from "../../../lib/supabase.js";
 
@@ -13,6 +15,7 @@ export async function onRequestOptions() {
 
 export async function onRequestGet(context) {
   try {
+    rejectUnknown(new URL(context.request.url), []);
     const symbol = decodeURIComponent(context.params.symbol);
     return await withCache(context, TTL.intraday, async () => {
       const instrument = await resolve(context.env, symbol);

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  ApiError, TTL, cacheKey, readCurrency, readDate, readLimit,
+  ApiError, TTL, cacheKey, readCurrency, readDate, readLimit, rejectUnknown,
 } from "../lib/http.js";
 import { splitSymbol } from "../lib/instruments.js";
 import { summarise } from "../functions/v1/health.js";
@@ -204,4 +204,47 @@ test("the available list names the native currency a caller can actually ask for
 test("x-currency reports an ISO code, never the word native", () => {
   assert.equal(isoCurrency(AAPL, AAPL.variants.native, "native"), "USD");
   assert.equal(isoCurrency(AAPL, AAPL.variants.EUR, "EUR"), "EUR");
+});
+
+// -- unsupported query parameters -------------------------------------------------
+//
+// `offset` returned page 1 while the caller counted it as page 2, and `adjusted` was
+// documented for /v1/history but never implemented. Both were accepted and discarded.
+
+test("an unknown parameter is a 400 rather than a silently ignored one", () => {
+  assert.throws(
+    () => rejectUnknown(u("?exchange=XLON&offset=200"), ["exchange", "limit"]),
+    (err) => err instanceof ApiError && err.status === 400
+      && err.code === "unsupported_parameter" && /offset/.test(err.message),
+  );
+});
+
+test("the rejection names what the endpoint does accept", () => {
+  assert.throws(
+    () => rejectUnknown(u("?mic=XLON"), ["exchange", "type"]),
+    /accepts exchange, type/,
+  );
+});
+
+test("a hint is attached to the parameter it belongs to", () => {
+  assert.throws(
+    () => rejectUnknown(u("?offset=5"), ["cursor"], { offset: "Use next_cursor." }),
+    /Use next_cursor\./,
+  );
+});
+
+test("every unknown parameter is reported, not just the first", () => {
+  assert.throws(() => rejectUnknown(u("?mic=X&offset=5"), ["exchange"]), /mic, offset/);
+});
+
+test("known parameters pass, including ones left empty", () => {
+  assert.doesNotThrow(() => rejectUnknown(u("?exchange=&limit=5"), ["exchange", "limit"]));
+});
+
+test("the cache-buster is allowed everywhere, since the edge keys on the whole URL", () => {
+  assert.doesNotThrow(() => rejectUnknown(u("?_=12345"), []));
+});
+
+test("an endpoint taking no parameters still accepts a bare path", () => {
+  assert.doesNotThrow(() => rejectUnknown(u(""), []));
 });

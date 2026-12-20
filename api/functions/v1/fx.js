@@ -5,7 +5,8 @@
 // the date actually used rather than echoing what was asked for.
 
 import {
-  CORS, TTL, badRequest, errorResponse, json, notFound, readDate, requireParam, withCache,
+  CORS, TTL, badRequest, errorResponse, json, notFound, readDate, rejectUnknown,
+  requireParam, withCache,
 } from "../../lib/http.js";
 import { MAX_ROWS, inList, select } from "../../lib/supabase.js";
 
@@ -18,6 +19,7 @@ export async function onRequestOptions() {
 export async function onRequestGet(context) {
   try {
     const url = new URL(context.request.url);
+    rejectUnknown(url, ["base", "quote", "date", "from", "to"]);
     const base = readCode(url, "base");
     const quote = readCode(url, "quote");
     const on = readDate(url, "date");
