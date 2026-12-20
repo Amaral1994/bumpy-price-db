@@ -7,9 +7,10 @@ import { test } from "node:test";
 import {
   ApiError, TTL, cacheKey, readCurrency, readDate, readLimit, rejectUnknown,
 } from "../lib/http.js";
-import { splitSymbol } from "../lib/instruments.js";
+import { SLUG_FORM, splitSymbol } from "../lib/instruments.js";
 import { summarise } from "../functions/v1/health.js";
 import { available, isoCurrency, variantName } from "../functions/v1/history/[symbol].js";
+import { present as presentAction } from "../functions/v1/actions/[symbol].js";
 
 const u = (qs) => new URL(`https://example.test/v1/thing${qs}`);
 
@@ -247,4 +248,59 @@ test("the cache-buster is allowed everywhere, since the edge keys on the whole U
 
 test("an endpoint taking no parameters still accepts a bare path", () => {
   assert.doesNotThrow(() => rejectUnknown(u(""), []));
+});
+
+// -- slug as an identifier ---------------------------------------------------------
+//
+// The app persists `slug` because it is the only immutable identifier, so it has to be
+// accepted wherever a symbol is. It used to 404: `splitSymbol` wants a 4-letter MIC
+// suffix, so a slug fell through as a bare ticker and matched nothing.
+
+test("a slug is recognised, in either case", () => {
+  assert.ok(SLUG_FORM.test("bbg000b9xry4-xnas"));
+  assert.ok(SLUG_FORM.test("BBG000B9XRY4-XNAS".toLowerCase()));
+});
+
+test("a ticker is never mistaken for a slug", () => {
+  for (const t of ["AAPL", "ULVR.L", "ULVR.XLON", "BRK-B", "BMW.DE"]) {
+    assert.equal(SLUG_FORM.test(t.toLowerCase()), false, t);
+  }
+});
+
+test("a slug-shaped string with the wrong venue length is not a slug", () => {
+  assert.equal(SLUG_FORM.test("bbg000b9xry4-xna"), false);
+  assert.equal(SLUG_FORM.test("bbg000b9xry4-xnass"), false);
+});
+
+test("splitSymbol leaves a slug alone rather than splitting on its hyphen", () => {
+  assert.deepEqual(splitSymbol("bbg000b9xry4-xnas"), ["bbg000b9xry4-xnas", null]);
+});
+
+// -- corporate actions -------------------------------------------------------------
+//
+// The daily series carries RAW closes, so a split is an unexplained cliff in it. These
+// rows are what lets a client adjust quantities instead of misreading the price.
+
+test("a split emits a ratio and no currency", () => {
+  const out = presentAction({
+    kind: "split", ex_date: "2020-08-31", ratio: "4", amount: null, currency: null,
+  });
+  assert.deepEqual(out, { kind: "split", ex_date: "2020-08-31", ratio: "4" });
+});
+
+test("a dividend emits an amount with its currency", () => {
+  const out = presentAction({
+    kind: "dividend", ex_date: "2026-11-07", ratio: null, amount: "0.26", currency: "USD",
+  });
+  assert.deepEqual(out, {
+    kind: "dividend", ex_date: "2026-11-07", amount: "0.26", currency: "USD",
+  });
+});
+
+test("amounts and ratios stay strings, so a third does not become a double", () => {
+  // numeric(18,8) serialises as a JSON number unless cast ::text, and a 1-for-3 reverse
+  // split is 0.33333333 -- exactly the value that must not be rounded.
+  const out = presentAction({ kind: "split", ex_date: "2019-05-01", ratio: "0.33333333" });
+  assert.equal(typeof out.ratio, "string");
+  assert.equal(out.ratio, "0.33333333");
 });

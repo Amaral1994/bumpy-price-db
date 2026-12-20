@@ -1,0 +1,74 @@
+name: Corporate actions
+
+# Splits and dividends into Postgres, so a client can explain a 4-for-1 as something other
+# than a 4x cliff in the raw close series.
+#
+# Weekly, not nightly, and deliberately not a step inside EOD. Fetching actions reads each
+# symbol's whole provider history -- the same expensive frame the backfill pulls -- so at
+# 1,646 instruments it is backfill-grade work. Bolting that onto the nightly job is the
+# mistake that already cost one EOD run its 90-minute timeout. Splits are rare and
+# retroactive, so a week-old answer is still a right answer.
+#
+# Sunday 03:30 UTC: clear of the 23:00 EOD pass, the 12:00 catch-up and housekeeping at
+# 02:30, and on a day no venue trades.
+on:
+  schedule:
+    - cron: "30 3 * * 0"
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: "Instrument cap (blank = whole universe)"
+        type: string
+        default: ""
+      slug:
+        description: "Specific slug(s), space-separated (overrides limit)"
+        type: string
+        default: ""
+
+concurrency:
+  group: actions-ingest
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  actions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: Ingest corporate actions
+        env:
+          PYTHONPATH: src
+          # Python block-buffers stdout when it is piped, so a long job logs nothing until
+          # it exits -- and a job the runner kills loses its whole log.
+          PYTHONUNBUFFERED: "1"
+          GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          # Via the environment, not interpolated: this step holds the DB secret, and
+          # $-brace expansion happens before the shell parses the line.
+          SLUGS: ${{ inputs.slug }}
+        run: |
+          slugs=""
+          for s in $SLUGS; do slugs="$slugs --slug $s"; done
+          # shellcheck disable=SC2086
+          python -m pricedb.actions $slugs \
+            ${{ inputs.limit && format('--limit {0}', inputs.limit) || '' }}
+
+      # A step inside the job, never a workflow_run listener: this repo is public and
+      # rule 2 forbids giving one secrets.
+      - uses: ./.github/actions/report-failure
+        if: failure()
+        with:
+          job: actions
+          token: ${{ secrets.GITHUB_TOKEN }}

@@ -18,6 +18,8 @@ export const TTL = {
   quotes: 30,
   intraday: 60,
   health: 30,
+  // Splits are retroactive and rare: a day-old answer is still right.
+  actions: 21600,
 };
 
 export class ApiError extends Error {
