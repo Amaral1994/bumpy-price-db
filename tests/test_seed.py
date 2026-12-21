@@ -94,12 +94,25 @@ def test_currency_is_iso4217_shaped(uni):
     assert not bad, bad[:5]
 
 
-def test_lse_rows_are_flagged_as_minor_units(uni):
-    """Rule 7. Every LSE row must be marked pence, or FX conversion is 100x wrong."""
+def test_lse_shares_are_pence_and_lse_etfs_are_not(uni):
+    """Rule 7, and the one venue where the unit is not a venue property.
+
+    Ordinary LSE shares quote GBp, so `minor` is right for them and getting it wrong
+    makes every converted price 100x small. LSE-listed **ETFs** quote GBP: measured on
+    VWRL.L, whose close cross-checks to the same EUR value as the Xetra, Amsterdam and
+    SIX lines of the same fund. This test used to assert `minor` for all of XLON, which
+    was true only because the seed contained no genuine LSE ETF -- exactly the latency
+    CLAUDE.md records. The invariant is per instrument type, not per venue."""
     lse = uni[uni["mic"] == "XLON"]
     if lse.empty:
         pytest.skip("no LSE rows in seed")
-    assert (lse["price_unit"] == "minor").all()
+    shares = lse[lse["type"] == "stock"]
+    assert (shares["price_unit"] == "minor").all(), \
+        shares[shares["price_unit"] != "minor"]["symbol"].tolist()
+    etfs = lse[lse["type"] == "etf"]
+    assert (etfs["price_unit"] == "major").all(), \
+        etfs[etfs["price_unit"] != "major"]["symbol"].tolist()
+    # Pence remains an LSE-only convention in this universe.
     non_lse_minor = uni[(uni["mic"] != "XLON") & (uni["price_unit"] == "minor")]
     assert non_lse_minor.empty, non_lse_minor["mic"].unique().tolist()
 

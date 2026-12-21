@@ -208,3 +208,43 @@ def xetra_instruments() -> pd.DataFrame:
     for c in out.columns:
         out[c] = out[c].astype(str).str.strip()
     return out[out["status"] == "Active"].reset_index(drop=True)
+
+
+# --- manually requested listings -------------------------------------------------
+#
+# The four collectors above are index- and screener-driven, so they cover the venue a
+# fund is *most* listed on and nothing else. A cross-listing someone actually holds --
+# VWRL on London rather than VGWL on Xetra, the same fund under a different ticker --
+# will never appear from them, however many names are added.
+#
+# These rows are therefore the manual additions, and they live here rather than in
+# seed/universe.csv because the CSV is a build artefact: editing it alone means the next
+# `universe.build` silently reverts the row (the same trap as YAHOO_OVERRIDES).
+#
+# `price_unit` is an optional override of the venue default and exists for exactly one
+# reason: XLON defaults to `minor` because ordinary LSE shares quote in pence, but
+# LSE-listed ETFs quote in GBP. Getting it wrong makes the stored price 100x too small
+# (rule 7). The backfill re-asks the source and corrects the seed anyway, but
+# `instruments.price_unit` is served to the app, so it should be right from the start.
+# Set it only from a measured source currency string, never from a guess.
+EXTRA_LISTINGS: list[dict[str, str]] = [
+    {
+        "ticker": "VWRL",
+        "mic": "XLON",
+        "name": "Vanguard FTSE All-World UCITS ETF",
+        "isin": "IE00B3RBWM25",
+        "currency": "GBP",
+        "price_unit": "major",   # measured 21 Dec 2026: Yahoo reports GBP, not GBp
+        "source_list": "manual",
+    },
+]
+
+
+def extra_listings() -> pd.DataFrame:
+    """Manually requested listings, as a candidate frame like the collectors return."""
+    if not EXTRA_LISTINGS:
+        return pd.DataFrame(
+            columns=["ticker", "mic", "name", "isin", "currency", "price_unit",
+                     "source_list"]
+        )
+    return pd.DataFrame(EXTRA_LISTINGS)

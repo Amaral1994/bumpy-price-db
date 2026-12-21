@@ -120,6 +120,60 @@ def _collect_ucits_etfs(top: int) -> pd.DataFrame:
     })
 
 
+def make_record(
+    *, ticker: str, mic: str, name: object, isin: object, currency: object,
+    source_list: object, info: dict, price_unit: object = None,
+) -> tuple[dict | None, dict | None]:
+    """Build one universe row from a candidate plus its resolved identity.
+
+    Returns (record, rejection) -- exactly one of which is None. Shared by the full
+    rebuild and by `universe.add`, so a manually added listing is shaped by the same
+    rules as a generated one rather than by a hand-written CSV line.
+    """
+    cfigi, stype = info.get("composite_figi"), info.get("security_type")
+    itype = figi.classify(stype)
+    if not cfigi or not itype:
+        reason = info.get("rejected") or (
+            "no_figi" if not cfigi else f"type_not_wanted:{stype}"
+        )
+        return None, {"ticker": ticker, "mic": mic, "source_list": source_list,
+                      "composite_figi": cfigi, "security_type": stype, "reason": reason}
+    ex = EXCHANGES[mic]
+
+    # Only keep an ISIN that actually validates. A structurally valid but wrong ISIN
+    # is worse than none at all (see CLAUDE.md on yfinance.isin).
+    isin_v = _val(isin)
+    bad = None
+    if isin_v and not isin_valid(isin_v):
+        bad = {"ticker": ticker, "mic": mic, "source_list": source_list,
+               "composite_figi": cfigi, "security_type": stype,
+               "reason": f"isin_invalid:{isin_v}"}
+        isin_v = None
+
+    rec = {
+        "slug": f"{cfigi}-{mic}".lower(),
+        "composite_figi": cfigi,
+        "mic": mic,
+        "figi": info.get("figi"),
+        "share_class_figi": info.get("share_class_figi"),
+        "mic_segment": None,
+        "isin": isin_v,
+        "symbol": ticker,
+        "name": (_val(name) or info.get("name") or "").strip()[:200],
+        "type": itype,
+        "country": ex.country,
+        "currency": _val(currency) or ex.currency,
+        # The venue default is a guess; an explicit override is a measurement (rule 7).
+        "price_unit": _val(price_unit) or ex.price_unit,
+        "timezone": ex.timezone,
+        "calendar": ex.calendar,
+        "yahoo_symbol": yahoo_symbol(ticker, mic),
+        "stooq_symbol": f"{ticker.lower()}{STOOQ_SUFFIX.get(mic, '')}",
+        "source_list": source_list,
+    }
+    return rec, bad
+
+
 def build(us_etfs: int, ucits_etfs: int) -> pd.DataFrame:
     print("US stocks")
     us = _collect_us_stocks()
@@ -130,8 +184,14 @@ def build(us_etfs: int, ucits_etfs: int) -> pd.DataFrame:
     print("UCITS ETFs")
     uc = _collect_ucits_etfs(ucits_etfs)
 
-    cand = pd.concat([us, eu, ue, uc], ignore_index=True)
-    for col in ("isin", "currency"):
+    ex = sources.extra_listings()
+    if len(ex):
+        print(f"manual listings: {len(ex)}")
+
+    # Manual rows go last so drop_duplicates keeps a generated row if one already covers
+    # the pair -- a manual addition should never silently restate what the lists produce.
+    cand = pd.concat([us, eu, ue, uc, ex], ignore_index=True)
+    for col in ("isin", "currency", "price_unit"):
         if col not in cand:
             cand[col] = None
     cand = cand.drop_duplicates(subset=["ticker", "mic"]).reset_index(drop=True)
@@ -152,48 +212,16 @@ def build(us_etfs: int, ucits_etfs: int) -> pd.DataFrame:
 
     recs, bad = [], []
     for row in cand.itertuples(index=False):
-        info = ident.get((row.ticker, row.mic), {})
-        cfigi, stype = info.get("composite_figi"), info.get("security_type")
-        itype = figi.classify(stype)
-        if not cfigi or not itype:
-            reason = info.get("rejected") or (
-                "no_figi" if not cfigi else f"type_not_wanted:{stype}"
-            )
-            bad.append({"ticker": row.ticker, "mic": row.mic, "source_list": row.source_list,
-                        "composite_figi": cfigi, "security_type": stype,
-                        "reason": reason})
-            continue
-        ex = EXCHANGES[row.mic]
-
-        # Only keep an ISIN that actually validates. A structurally valid but wrong ISIN
-        # is worse than none at all (see CLAUDE.md on yfinance.isin).
-        isin = _val(row.isin)
-        if isin and not isin_valid(isin):
-            bad.append({"ticker": row.ticker, "mic": row.mic, "source_list": row.source_list,
-                        "composite_figi": cfigi, "security_type": stype,
-                        "reason": f"isin_invalid:{isin}"})
-            isin = None
-
-        recs.append({
-            "slug": f"{cfigi}-{row.mic}".lower(),
-            "composite_figi": cfigi,
-            "mic": row.mic,
-            "figi": info.get("figi"),
-            "share_class_figi": info.get("share_class_figi"),
-            "mic_segment": None,
-            "isin": isin,
-            "symbol": row.ticker,
-            "name": (_val(row.name) or info.get("name") or "").strip()[:200],
-            "type": itype,
-            "country": ex.country,
-            "currency": _val(row.currency) or ex.currency,
-            "price_unit": ex.price_unit,
-            "timezone": ex.timezone,
-            "calendar": ex.calendar,
-            "yahoo_symbol": yahoo_symbol(row.ticker, row.mic),
-            "stooq_symbol": f"{row.ticker.lower()}{STOOQ_SUFFIX.get(row.mic, '')}",
-            "source_list": row.source_list,
-        })
+        rec, rej = make_record(
+            ticker=row.ticker, mic=row.mic, name=row.name, isin=row.isin,
+            currency=row.currency, source_list=row.source_list,
+            price_unit=getattr(row, "price_unit", None),
+            info=ident.get((row.ticker, row.mic), {}),
+        )
+        if rej:
+            bad.append(rej)
+        if rec:
+            recs.append(rec)
 
     uni = pd.DataFrame(recs).drop_duplicates(subset=["slug"]).reset_index(drop=True)
     SEED.parent.mkdir(exist_ok=True)
