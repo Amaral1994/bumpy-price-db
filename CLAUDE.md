@@ -138,12 +138,20 @@ Update "Using" as the system grows.
   instrument's `(FIGI, XLON)` identity claims. Flagged `currency_mismatch` and kept per
   rule 6. **A currency disagreement means a wrong listing; a unit disagreement means a
   convention difference.** Do not merge the two flags again.
-- **There are no genuine LSE-listed ETFs in the universe**, so the predicted 100× LSE-ETF
-  unit error could not fire. The two XLON rows typed `etf` (`EWG.L`, `SHC.L`) are ordinary
-  FTSE 250 shares — Yahoo reports both as `EQUITY` in `GBp`, and their `minor` unit is
-  correct. The seed's **`type` is wrong for these two**, which affects the `type` filter on
-  `/v1/instruments` but no price. The risk stays latent: it returns the moment a real LSE
-  ETF is added.
+- **`price_unit` on XLON is a property of the instrument, not the venue.** For two weeks
+  there were no genuine LSE-listed ETFs, so the predicted 100× unit error could not fire
+  and `test_seed` asserted that *every* XLON row is `minor`. Adding `VWRL` on 21 Dec 2026
+  fired it: LSE ETFs quote **GBP**, ordinary LSE shares quote **GBp**, and the venue
+  default is `minor`. Confirmed by cross-check, which is the only way to settle it — the
+  London, Amsterdam, SIX, Milan and Xetra lines of that one fund all converge on **€163.4**
+  once converted, so the GBP reading is right and a `minor` reading would have stored every
+  London price 100× small. The backfill re-asks the source and corrects the seed anyway
+  (rule 7), but `instruments.price_unit` is *served to the app*, so it must be right in the
+  seed too. `EXTRA_LISTINGS` carries an explicit `price_unit` override for this reason; set
+  it only from a measured source currency string. The assertion is now per `type`.
+  Separately, the two XLON rows typed `etf` (`EWG.L`, `SHC.L`) are ordinary FTSE 250 shares
+  that Yahoo reports as `EQUITY` in `GBp`; their `minor` unit is correct and **their `type`
+  is what is wrong**, which is why the per-type assertion keys on `type` being accurate.
 - **`YFTzMissingError: possibly delisted` means three different things.** All three
   failures of the first full run wore that one message. `NDA.CO` is Nordea, very much
   alive: it lists in three countries and Yahoo disambiguates with a country suffix the
@@ -159,6 +167,18 @@ Update "Using" as the system grows.
 - **A Yahoo symbol override must live in the generator, not the CSV.** `YAHOO_OVERRIDES`
   in `universe/mics.py` is keyed by `(ticker, MIC)`; editing `universe.csv` alone means the
   next `universe.build` silently reverts it.
+- **A requested listing cannot come from the collectors, and must not be hand-edited in.**
+  The universe is built from four index/screener sources, so a cross-listing no index names
+  never appears however many names are added — `VWRL` existed only as Xetra's `VGWL`, the
+  same fund under a ticker no London holder would search. Manual rows therefore live in
+  `sources.EXTRA_LISTINGS` and are applied by `python -m pricedb.universe.add`, which runs
+  them through `build.make_record` so an added row is shaped by the same rules as a
+  generated one. Two things it must do and a full rebuild must not: a rebuild re-resolves
+  1,646 FIGIs against sources that may have drifted, and `to_csv` on the whole frame does
+  **not** round-trip the existing rows — the seed is CRLF, pandas writes LF, so adding one
+  row produced a 1,647-line diff. `add` appends bytes instead. Check `share_class_figi`
+  against the sibling listings to confirm it is the same fund (rule 4), and `(symbol, MIC)`
+  against the seed, since Postgres is unique on that pair and a clash fails at load time.
 - **Backfill resume was a lie until 19 Dec 2026.** The skip set came from
   `.cache/backfill_state.json`, which does not survive a GitHub runner, so every workflow
   run restarted from scratch — the 1,648 run re-fetched the 1,100 already done. It now
@@ -413,7 +433,10 @@ Each phase must end with a working, testable result.
 ### Full universe loaded (19 Dec 2026)
 
 Backfill complete: **1,646 of 1,646 instruments, 9.77M rows, 610 MB in R2** (6% of the
-10 GB allowance). Postgres hot slice **122 MB of 500 MB**, 817k `daily_prices` rows.
+10 GB allowance). **1,647 since 21 Dec 2026**, when `VWRL` (Vanguard FTSE All-World UCITS
+ETF on London, `bbg0032423s3-xlon`) was added on request — 3,683 rows from 2012-05-22,
+52 dividends, GBP major units. It is the first instrument added by
+`pricedb.universe.add` rather than by a rebuild, and the first genuine LSE-listed ETF. Postgres hot slice **122 MB of 500 MB**, 817k `daily_prices` rows.
 `/v1/health` reports `ok` across **15 venues**. Three instruments were removed or fixed
 along the way — see the `YFTzMissingError` gotcha.
 
