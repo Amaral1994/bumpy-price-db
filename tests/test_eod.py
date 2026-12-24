@@ -8,8 +8,10 @@ from pricedb.eod import merge_bars, restated, update_variant
 from pricedb.history import (
     NATIVE,
     inflate_fragments,
+    key_manifest,
     key_series,
     read_series,
+    write_manifest,
     write_variant,
 )
 from pricedb.models import DailyBar
@@ -545,3 +547,116 @@ def test_eod_reads_full_only_when_the_manifest_cannot_tell_it(tmp_path):
     reads.clear()
     update_variant(store, "s", NATIVE, [bar(date(2026, 1, 6), "9")], boundary=2026, stored=None)
     assert any("full" in k for k in reads), "no manifest facts -- it must fall back"
+
+
+def test_row_count_survives_consecutive_runs_reading_the_manifest(tmp_path):
+    """`rows` must not decay to the current year across repeated EOD runs.
+
+    The normal path takes `full`'s row count from the manifest instead of parsing the
+    fragment, and then writes a fresh manifest from the summary. `update_variant` built
+    that summary without `full_rows`, so the field defaulted to **0** -- and because the
+    next run trusts the manifest, the zero became the new truth. Total `rows` collapsed
+    to just the current year, and the `x-rows` header with it.
+
+    Measured live on 24 Dec 2026 before the fix: every instrument reported 246-251 rows
+    against 3,685-11,601 actually delivered -- AAPL claimed 246 and served 11,601.
+    The *data* was never touched; only the count that the app is told to check a short
+    read against, which is the one number that must not be quietly wrong.
+
+    One run looks correct, because the first read still comes from the backfill's
+    manifest. It takes two to see it, and every existing test passed `stored=None`,
+    which takes the fragment-reading fallback and so could never reproduce it.
+    """
+    store = LocalStore(tmp_path)
+    deep = [bar(date(y, m, 1), f"{100 + m}")
+            for y in range(2010, 2026) for m in range(1, 13)]
+    seeded = write_variant(
+        store, "s", NATIVE, deep + [bar(date(2026, 1, 2), "7")], boundary=2026
+    )
+    write_manifest(store, "s", symbol="S", native_currency="USD", price_unit="major",
+                   source="test", variants={NATIVE: seeded})
+    assert seeded.full_rows == len(deep), "the backfill records it correctly"
+
+    expected = len(deep) + 2  # history + the stored 2026 bar + the one added below
+
+    def stored_entry() -> dict:
+        return json.loads(store.get(key_manifest("s")))["variants"][NATIVE]
+
+    seen = []
+    for day in (5, 6, 7):
+        summary, rolled, _ = update_variant(
+            store, "s", NATIVE, [bar(date(2026, 1, day), "8")],
+            boundary=2026, stored=stored_entry(),
+        )
+        assert not rolled
+        # Persist the summary the way the job does, so the next run reads it back.
+        write_manifest(store, "s", symbol="S", native_currency="USD",
+                       price_unit="major", source="test",
+                       variants={NATIVE: summary})
+        seen.append(summary.rows)
+        assert stored_entry()["full"]["rows"] == len(deep), \
+            "full's row count must round-trip through the manifest"
+
+    assert seen == [expected, expected + 1, expected + 2], seen
+    # And the count must still describe what a client actually receives.
+    assert len(read_series(store, "s", NATIVE)) == seen[-1]
+
+
+def test_a_zero_row_count_on_a_nonempty_full_is_distrusted(tmp_path):
+    """Self-healing for manifests already written with `full.rows == 0`.
+
+    The fix above stops the decay, but every manifest written while it was happening
+    still claims zero, and the normal path believes the manifest. A non-empty `full`
+    fragment with no rows in it cannot happen, so that combination is read as damage and
+    the count re-derived -- which repairs the bucket on the next run instead of needing a
+    pass over all 1,670 instruments.
+    """
+    store = LocalStore(tmp_path)
+    deep = [bar(date(y, m, 1), f"{100 + m}")
+            for y in range(2010, 2026) for m in range(1, 13)]
+    seeded = write_variant(
+        store, "s", NATIVE, deep + [bar(date(2026, 1, 2), "7")], boundary=2026
+    )
+    write_manifest(store, "s", symbol="S", native_currency="USD", price_unit="major",
+                   source="test", variants={NATIVE: seeded})
+
+    damaged = json.loads(store.get(key_manifest("s")))["variants"][NATIVE]
+    assert damaged["full"]["isize"] > 0
+    damaged["full"]["rows"] = 0
+
+    summary, _, _ = update_variant(
+        store, "s", NATIVE, [bar(date(2026, 1, 5), "8")], boundary=2026, stored=damaged,
+    )
+    assert summary.full_rows == len(deep), "should have re-derived, not believed the 0"
+    assert summary.rows == len(deep) + 2
+    assert summary.rows == len(read_series(store, "s", NATIVE))
+
+
+def test_a_genuinely_empty_full_still_uses_the_manifest(tmp_path):
+    """The guard must not re-read for an instrument whose history is all current-year.
+
+    `rows: 0` is correct when `full` is empty -- a listing younger than the boundary, of
+    which this universe has several. Treating that as damage would reinstate the whole
+    read-the-series-every-night cost for exactly the instruments that need it least.
+    """
+    store = LocalStore(tmp_path)
+    seeded = write_variant(store, "s", NATIVE, [bar(date(2026, 1, 2), "7")], boundary=2026)
+    write_manifest(store, "s", symbol="S", native_currency="USD", price_unit="major",
+                   source="test", variants={NATIVE: seeded})
+    stored = json.loads(store.get(key_manifest("s")))["variants"][NATIVE]
+    assert stored["full"]["rows"] == 0 and stored["full"]["isize"] == 0
+
+    calls = []
+    original = store.get
+
+    def counting(key):
+        calls.append(key)
+        return original(key)
+
+    store.get = counting  # type: ignore[method-assign]
+    summary, _, _ = update_variant(
+        store, "s", NATIVE, [bar(date(2026, 1, 5), "8")], boundary=2026, stored=stored,
+    )
+    assert summary.rows == 2
+    assert not [k for k in calls if k.endswith("full.ndjson.z")], \
+        f"re-read full for an empty series: {calls}"

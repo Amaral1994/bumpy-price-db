@@ -171,6 +171,12 @@ def update_variant(
         isize=full["isize"] + len(recent_text),
         full_crc32=full["crc32"],
         full_isize=full["isize"],
+        # Carry `full`'s row count back into the manifest. Omitting it let the field
+        # default to 0, and because the NEXT run reads the count from the manifest
+        # rather than from the fragment, the zero became the new truth: total `rows`
+        # collapsed to the current year, and `x-rows` with it. One run looked fine --
+        # it takes two to see it, which is why a single-run test missed it.
+        full_rows=full["rows"],
     )
     return summary, rolled, written
 
@@ -185,7 +191,13 @@ def _full_facts(
     variant written before schema 2, and the next run records the facts and ends it.
     """
     part = (stored or {}).get("full") or {}
-    if "crc32" in part and "isize" in part and "rows" in part:
+    # `rows: 0` alongside a non-empty fragment is impossible, and is the signature of the
+    # manifests written while `full_rows` defaulted to zero. Distrusting it makes the
+    # next run re-derive the count and record it, so the damage repairs itself rather
+    # than needing a pass over every instrument -- at the cost of one full read per
+    # variant, once.
+    trustworthy = int(part.get("isize", 0)) == 0 or int(part.get("rows", 0)) > 0
+    if "crc32" in part and "isize" in part and "rows" in part and trustworthy:
         return {
             "rows": int(part.get("rows", 0)),
             "first_date": (stored or {}).get("first_date"),
