@@ -394,6 +394,28 @@ Update "Using" as the system grows.
   href, retry on miss, and treat a stale cached copy as acceptable.
 - **Supabase exposes `public` tables to the `anon` key by default.** RLS must be enabled on every
   table with read-only policies; all writes go through `service_role` from GitHub Actions only.
+- **A row count taken from the manifest decayed to one year, silently.** `update_variant`
+  built its summary without `full_rows`, so the field took its default of **0** and the
+  manifest recorded zero rows in `full`. Because the next run reads that count from the
+  manifest rather than the fragment — the optimisation that made EOD cheap — the zero
+  became the new truth. Measured 24 Dec 2026: **every instrument** reported 246–251 rows;
+  AAPL claimed 246 and delivered 11,601, ULVR claimed 249 and delivered 7,040. The series
+  were never touched, but `x-rows` exists *so that a short read is detectable* and the app
+  was told to check against it. **A number whose only job is to be verified must not be
+  quietly wrong.** Fixed, with `rows: 0` on a non-empty fragment now distrusted so the
+  written manifests repair themselves. Two lessons: a cached derived value needs the
+  write path tested as well as the read path, and **the regression takes two consecutive
+  runs to appear** — one run reads the backfill's correct manifest, and every existing
+  test passed `stored=None`, taking a fallback that could not reproduce it.
+- **The API is split-brained on an ambiguous bare ticker.** `/v1/history/COST` returns
+  **409 `ambiguous_symbol`**, correctly naming `COST.XLON, COST.XNAS`. `/v1/quotes?symbols=COST`
+  returns **Costain Group** at £2.67 — `rows.find(...)`, first match wins, no error, no
+  indication it is not Costco. 36 symbols are ambiguous, `BA` (Boeing / BAE Systems) and
+  `MRK` (Merck US / Merck KGaA) among them, and the 24 London additions created three
+  more: `VUSA`, `VNRT` and **`SPXS`, where ARCX is Direxion's Bear 3X and XLON is Invesco
+  S&P 500 — opposite exposures under one ticker.** This is the **third** appearance of
+  "first match wins" after `yfinance.isin` and OpenFIGI `micCode`, and the first inside
+  our own code. An app can render a quote list and then fail to chart what it rendered.
 - **Licensing:** Yahoo's and Stooq's terms forbid redistribution; serving their data through a
   public API is accepted risk per `BRIEF.md` §2. Rules 3–5 exist so a licensed provider can
   replace them without a schema or API change.
@@ -429,6 +451,7 @@ Each phase must end with a working, testable result.
 | P8 hardening | ✅ done | 2026-12-20 | **CI green for the first time** — it had failed all 34 runs since it was added, on two test dependencies never declared in `requirements-dev.txt`; the local venv had both. Unknown query parameters now return 400 rather than being ignored, closing `offset` and the undocumented-but-promised `adjusted` as a class. LSE truncation applied to stored data (14,304 rows). Three wrong catalogue names fixed. 242 Python + 28 edge tests. |
 | P9 app integration | ✅ done | 2026-12-20 | `slug` accepted as a path identifier (it was 404ing, though it is the one immutable id). Corporate actions ingested — **2,235 splits + 92,562 dividends** across 1,646 instruments — and served at `/v1/actions/{symbol}`. **Adjustment basis corrected: `close` is split-adjusted, not raw**, and `eod.restated` now catches the provider rewriting stored history. 256 Python + 35 edge tests. |
 | P10 history encoding | ✅ done | 2026-12-20 | **`/v1/history` was unreadable by any HTTP client.** `content-encoding: gzip` made the runtime compress the stored gzip a *second* time (`encodeBody: "manual"` is the control). Fixing that exposed the worse bug underneath: two concatenated gzip members, of which **Chromium silently decodes only the first** — dropping the current year. History is now one member built from raw deflate fragments; `x-rows` makes a short read detectable. **All 1,646 instruments re-backfilled into the new format and verified one by one** — rows delivered to a real HTTP client equal `x-rows` for every slug. 263 Python + 44 edge tests. |
+| P11 LSE coverage | ✅ partial | 2026-12-24 | **24 London ETF lines promoted** — funds already held on Xetra whose London line carries 1.3–15.1 years more history. Identity verified two independent ways (ID_ISIN enumeration and `(ticker, XLON)`) agreeing on all 25 candidates. `currency`/`price_unit` measured per row: 14 GBP, 8 GBp, 2 USD — **no venue rule and no type rule exists**. `x-rows` decay found and fixed. 305 Python tests. **Alias layer still to build.** |
 
 ### Full universe loaded (19 Dec 2026)
 
@@ -436,7 +459,8 @@ Backfill complete: **1,646 of 1,646 instruments, 9.77M rows, 610 MB in R2** (6% 
 10 GB allowance). **1,647 since 21 Dec 2026**, when `VWRL` (Vanguard FTSE All-World UCITS
 ETF on London, `bbg0032423s3-xlon`) was added on request — 3,683 rows from 2012-05-22,
 52 dividends, GBP major units. It is the first instrument added by
-`pricedb.universe.add` rather than by a rebuild, and the first genuine LSE-listed ETF. Postgres hot slice **122 MB of 500 MB**, 817k `daily_prices` rows.
+`pricedb.universe.add` rather than by a rebuild, and the first genuine LSE-listed ETF.
+**1,671 since 24 Dec 2026**, when 24 more London ETF lines were promoted (below). Postgres hot slice **122 MB of 500 MB**, 817k `daily_prices` rows.
 `/v1/health` reports `ok` across **15 venues**. Three instruments were removed or fixed
 along the way — see the `YFTzMissingError` gotcha.
 
@@ -497,6 +521,34 @@ progresses and a schedule firing ahead of the backfill does nothing. Verified 18
 50 instruments processed, 1,598 skipped. `--all` overrides.
 
 ### Open items
+
+- [ ] **Build the alias layer (decided 24 Dec 2026).** Chosen over both the status quo and
+      a fund-centric rewrite: keep listing-centric storage, and map `(ticker, MIC)` of a
+      cross-listing we do *not* hold onto the instrument we do. Derived for free from
+      `figi.listings_for_isin()` (built) plus the `share_class_figi` already stored.
+      **~327 further London tickers would resolve at zero storage and zero EOD cost**,
+      and the same machinery covers Euronext/SIX/Milan.
+      * Measured basis for serving one venue in place of another, same fund: **0.07–0.20%
+        median price difference from 2012 on**, p95 under 0.75%, max under 2%. Launch-year
+        noise is large (17.8% median in 2010) and confined to whichever line was illiquid —
+        which in the case tested was the *London* one, so a single canonical series is
+        sometimes the better data.
+      * What does not convert, and must be disclosed rather than hidden: trading calendars
+        differ by ~7 days/year; `currency=native` would return the target's currency, not
+        the alias's; and distributions on a dist line are only approximate once converted.
+      * Requirements: disclosure is **not optional** — `x-aliased-from` on `/v1/history`
+        (the body is gzip passthrough, so a header is the only channel) and `aliased_from`
+        on the JSON endpoints. Aliases must surface in `/v1/instruments?search=`, the app's
+        only discovery path. An alias must never shadow a real `(symbol, mic)`; assert it
+        in `check_db.py`. RLS + explicit `grant select` (the 0002 lesson), and any view
+        needs `security_invoker = true` (the view-tunnelling lesson).
+- [ ] **`/v1/quotes` resolves an ambiguous bare ticker by first match.** See the gotcha
+      above — `COST` returns Costain Group, and `SPXS` can now return either a long or an
+      inverse-3x S&P 500 fund. `/v1/history` already 409s on the same input, so the two
+      endpoints disagree about the same symbol. Pre-existing for 33 symbols; the London
+      additions made it 36. Fix is to share `resolve`'s ambiguity rule, which means
+      deciding what a *batch* endpoint does when one of 100 symbols is ambiguous —
+      probably report it in `missing` with a reason rather than failing the request.
 
 - [x] **Run the `*.pages.dev` cache smoke test.** **PASSED 19 Dec 2026** on
       `bumpy-cache-smoke.pages.dev`: MISS then two HITs returning the same nonce from
