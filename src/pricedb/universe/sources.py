@@ -223,10 +223,12 @@ def xetra_instruments() -> pd.DataFrame:
 #
 # `price_unit` is an optional override of the venue default and exists for exactly one
 # reason: XLON defaults to `minor` because ordinary LSE shares quote in pence, but
-# LSE-listed ETFs quote in GBP. Getting it wrong makes the stored price 100x too small
-# (rule 7). The backfill re-asks the source and corrects the seed anyway, but
-# `instruments.price_unit` is served to the app, so it should be right from the start.
-# Set it only from a measured source currency string, never from a guess.
+# `currency` and `price_unit` are MEASURED per row, never inferred from the venue.
+# Measured 24 Dec 2026 across these 25 London ETF lines: 14 GBP, 8 GBp, 2 USD, 1 EUR.
+# So there is no LSE default worth having -- a venue guess would be 100x wrong (rule 7)
+# for a third of them and wrong-currency for two. The backfill re-asks the source and
+# corrects the seed, but `instruments.price_unit` is served to the app, so it must be
+# right from the start. Set it only from a measured source currency string.
 EXTRA_LISTINGS: list[dict[str, str]] = [
     {
         "ticker": "VWRL",
@@ -235,6 +237,228 @@ EXTRA_LISTINGS: list[dict[str, str]] = [
         "isin": "IE00B3RBWM25",
         "currency": "GBP",
         "price_unit": "major",   # measured 21 Dec 2026: Yahoo reports GBP, not GBp
+        "source_list": "manual",
+    },
+    # Added 24 Dec 2026: London lines of funds already held on Xetra, promoted because
+    # Yahoo carries materially deeper history on the London line (1.3 to 15.1 years
+    # more). Every one was cross-checked two ways -- OpenFIGI ID_ISIN enumeration and
+    # (ticker, XLON) ticker resolution returned the same compositeFIGI for all 25 -- and
+    # each shares its `share_class_figi` with the Xetra line it supersedes (rule 4).
+    # The Xetra lines stay; these are additional listings, not replacements.
+    {
+        "ticker": "SEMG",
+        "mic": "XLON",
+        "name": "Amundi MSCI Semiconductors ESG Screened UCITS ETF",
+        "isin": "LU1900066033",
+        "currency": "GBP",
+        "price_unit": "minor",
+        "source_list": "manual",
+    },
+    {
+        "ticker": "SP5L",
+        "mic": "XLON",
+        "name": "Amundi Core S&P 500 Swap UCITS ETF Acc",
+        "isin": "LU1135865084",
+        "currency": "GBP",
+        "price_unit": "major",
+        "source_list": "manual",
+    },
+    {
+        "ticker": "COMG",
+        "mic": "XLON",
+        "name": "Amundi Bloomberg Equal-weight Commodity ex-Agriculture UCITS ETF",
+        "isin": "LU1829218749",
+        "currency": "GBP",
+        "price_unit": "minor",
+        "source_list": "manual",
+    },
+    {
+        "ticker": "LSPX",
+        "mic": "XLON",
+        "name": "Amundi Core S&P 500 Swap UCITS ETF Dist",
+        "isin": "LU0496786657",
+        "currency": "GBP",
+        "price_unit": "minor",
+        "source_list": "manual",
+    },
+    {
+        "ticker": "CEUR",
+        "mic": "XLON",
+        "name": "Amundi MSCI Europe ESG Broad CTB UCITS ETF",
+        "isin": "LU1681042609",
+        "currency": "GBP",
+        "price_unit": "minor",
+        "source_list": "manual",
+    },
+    {
+        "ticker": "ISF",
+        "mic": "XLON",
+        "name": "iShares Core FTSE 100 UCITS ETF",
+        "isin": "IE0005042456",
+        "currency": "GBP",
+        "price_unit": "minor",
+        "source_list": "manual",
+    },
+    {
+        "ticker": "NASL",
+        "mic": "XLON",
+        "name": "Amundi Core Nasdaq-100 Swap UCITS ETF Acc",
+        "isin": "LU1829221024",
+        "currency": "GBP",
+        "price_unit": "minor",
+        "source_list": "manual",
+    },
+    {
+        "ticker": "MSRU",
+        "mic": "XLON",
+        "name": "Amundi MSCI Emerging Markets SRI PAB UCITS ETF",
+        "isin": "LU1861138961",
+        "currency": "USD",
+        "price_unit": "major",
+        "source_list": "manual",
+    },
+    {
+        "ticker": "MSED",
+        "mic": "XLON",
+        "name": "Amundi Core EURO STOXX 50 UCITS ETF",
+        "isin": "LU1681047236",
+        "currency": "GBP",
+        "price_unit": "minor",
+        "source_list": "manual",
+    },
+    {
+        "ticker": "VUAG",
+        "mic": "XLON",
+        "name": "Vanguard S&P 500 UCITS ETF Acc",
+        "isin": "IE00BFMXXD54",
+        "currency": "GBP",
+        "price_unit": "major",
+        "source_list": "manual",
+    },
+    {
+        "ticker": "VUSA",
+        "mic": "XLON",
+        "name": "Vanguard S&P 500 UCITS ETF Dist",
+        "isin": "IE00B3XXRP09",
+        "currency": "GBP",
+        "price_unit": "major",
+        "source_list": "manual",
+    },
+    {
+        "ticker": "VHYL",
+        "mic": "XLON",
+        "name": "Vanguard FTSE All-World High Dividend Yield UCITS ETF",
+        "isin": "IE00B8GKDB10",
+        "currency": "GBP",
+        "price_unit": "major",
+        "source_list": "manual",
+    },
+    {
+        "ticker": "XWHS",
+        "mic": "XLON",
+        "name": "Xtrackers MSCI World Health Care UCITS ETF",
+        "isin": "IE00BM67HK77",
+        "currency": "GBP",
+        "price_unit": "major",
+        "source_list": "manual",
+    },
+    {
+        "ticker": "XWES",
+        "mic": "XLON",
+        "name": "Xtrackers MSCI World Energy UCITS ETF",
+        "isin": "IE00BM67HM91",
+        "currency": "GBP",
+        "price_unit": "major",
+        "source_list": "manual",
+    },
+    {
+        "ticker": "XWCS",
+        "mic": "XLON",
+        "name": "Xtrackers MSCI World Consumer Staples UCITS ETF",
+        "isin": "IE00BM67HN09",
+        "currency": "GBP",
+        "price_unit": "major",
+        "source_list": "manual",
+    },
+    {
+        "ticker": "XXTW",
+        "mic": "XLON",
+        "name": "Xtrackers MSCI World Information Technology UCITS ETF",
+        "isin": "IE00BM67HT60",
+        "currency": "GBP",
+        "price_unit": "major",
+        "source_list": "manual",
+    },
+    {
+        "ticker": "VNRT",
+        "mic": "XLON",
+        "name": "Vanguard FTSE North America UCITS ETF",
+        "isin": "IE00BKX55R35",
+        "currency": "GBP",
+        "price_unit": "major",
+        "source_list": "manual",
+    },
+    {
+        "ticker": "HMWO",
+        "mic": "XLON",
+        "name": "HSBC MSCI World UCITS ETF",
+        "isin": "IE00B4X9L533",
+        "currency": "GBP",
+        "price_unit": "minor",
+        "source_list": "manual",
+    },
+    {
+        "ticker": "TDGB",
+        "mic": "XLON",
+        "name": "VanEck Morningstar Developed Markets Dividend Leaders UCITS ETF",
+        "isin": "NL0011683594",
+        "currency": "GBP",
+        "price_unit": "major",
+        "source_list": "manual",
+    },
+    {
+        "ticker": "EWSP",
+        "mic": "XLON",
+        "name": "iShares S&P 500 Equal Weight UCITS ETF",
+        "isin": "IE000MLMNYS0",
+        "currency": "GBP",
+        "price_unit": "major",
+        "source_list": "manual",
+    },
+    {
+        "ticker": "EXCS",
+        "mic": "XLON",
+        "name": "iShares MSCI EM ex-China UCITS ETF",
+        "isin": "IE00BMG6Z448",
+        "currency": "GBP",
+        "price_unit": "major",
+        "source_list": "manual",
+    },
+    {
+        "ticker": "SPXS",
+        "mic": "XLON",
+        "name": "Invesco S&P 500 UCITS ETF Acc",
+        "isin": "IE00B3YCGJ38",
+        "currency": "USD",
+        "price_unit": "major",
+        "source_list": "manual",
+    },
+    {
+        "ticker": "JMRE",
+        "mic": "XLON",
+        "name": "JPMorgan Global Emerging Markets Research Enhanced Equity UCITS ETF",
+        "isin": "IE00BF4G6Z54",
+        "currency": "GBP",
+        "price_unit": "minor",
+        "source_list": "manual",
+    },
+    {
+        "ticker": "XNDX",
+        "mic": "XLON",
+        "name": "Xtrackers Nasdaq 100 Swap UCITS ETF",
+        "isin": "IE000EXUE0G2",
+        "currency": "GBP",
+        "price_unit": "major",
         "source_list": "manual",
     },
 ]

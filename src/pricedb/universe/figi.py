@@ -272,3 +272,68 @@ def classify(security_type: str | None) -> str | None:
     if security_type in STOCK_TYPES:
         return "stock"
     return None
+
+
+ISIN_CACHE = Path(".cache/figi.isin.json")
+
+
+def _load_isin_cache() -> dict:
+    if ISIN_CACHE.exists():
+        return json.loads(ISIN_CACHE.read_text())
+    return {}
+
+
+def listings_for_isin(
+    isins: list[str], *, progress: bool = True,
+) -> dict[str, list[dict]]:
+    """Every listing OpenFIGI knows for each ISIN, unfiltered. Cached across runs.
+
+    `idType: ID_ISIN` enumerates a share class across *all* venues — 193 rows for
+    Vanguard FTSE All-World, one per line and per currency variant. That is the only free
+    route from a fund we hold to its cross-listings elsewhere, which is what the alias
+    layer is built from.
+
+    Returns the raw rows. Filtering to a venue is the caller's job: `micCode` does not
+    constrain results (see `pick`), so the only reliable venue test is `exchCode`.
+    """
+    cache = _load_isin_cache()
+    todo = [i for i in isins if i and i not in cache]
+    size = _batch_size()
+    headers = {"Content-Type": "application/json", "User-Agent": UA}
+    if key := os.environ.get("OPENFIGI_API_KEY"):
+        headers["X-OPENFIGI-APIKEY"] = key
+
+    if progress and todo:
+        print(f"  OpenFIGI ISIN: {len(todo)} to enumerate, "
+              f"{len(isins) - len(todo)} cached "
+              f"(~{len(todo) / size * _interval() / 60:.1f} min)", flush=True)
+
+    for i in range(0, len(todo), size):
+        chunk = todo[i : i + size]
+        jobs = [{"idType": "ID_ISIN", "idValue": v} for v in chunk]
+        for attempt in range(4):
+            try:
+                r = requests.post(ENDPOINT, json=jobs, headers=headers, timeout=60)
+                if r.status_code == 429:
+                    time.sleep(float(r.headers.get("retry-after", 8)) + 2)
+                    continue
+                r.raise_for_status()
+                for value, res in zip(chunk, r.json(), strict=True):
+                    cache[value] = res.get("data") or []
+                break
+            except requests.RequestException:
+                if attempt == 3:
+                    # An empty list is indistinguishable from "no listings" on a later
+                    # read, so leave a failed ISIN *absent* and let the next run retry.
+                    pass
+                else:
+                    time.sleep(4 * (attempt + 1))
+        if progress and (i // size) % 10 == 0:
+            print(f"    {min(i + size, len(todo))}/{len(todo)}", flush=True)
+        ISIN_CACHE.parent.mkdir(exist_ok=True)
+        ISIN_CACHE.write_text(json.dumps(cache, indent=0, sort_keys=True))
+        time.sleep(_interval())
+
+    ISIN_CACHE.parent.mkdir(exist_ok=True)
+    ISIN_CACHE.write_text(json.dumps(cache, indent=0, sort_keys=True))
+    return {v: cache.get(v, []) for v in isins}

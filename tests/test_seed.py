@@ -13,6 +13,7 @@ import pandas as pd
 import pytest
 
 from pricedb.identifiers import figi_valid, isin_valid
+from pricedb.universe import sources
 from pricedb.universe.mics import EXCHANGES, yahoo_symbol
 
 SEED = Path("seed/universe.csv")
@@ -94,24 +95,55 @@ def test_currency_is_iso4217_shaped(uni):
     assert not bad, bad[:5]
 
 
-def test_lse_shares_are_pence_and_lse_etfs_are_not(uni):
-    """Rule 7, and the one venue where the unit is not a venue property.
+def test_lse_units_are_measured_per_instrument(uni):
+    """Rule 7, and the one venue where the unit is a property of neither venue nor type.
 
-    Ordinary LSE shares quote GBp, so `minor` is right for them and getting it wrong
-    makes every converted price 100x small. LSE-listed **ETFs** quote GBP: measured on
-    VWRL.L, whose close cross-checks to the same EUR value as the Xetra, Amsterdam and
-    SIX lines of the same fund. This test used to assert `minor` for all of XLON, which
-    was true only because the seed contained no genuine LSE ETF -- exactly the latency
-    CLAUDE.md records. The invariant is per instrument type, not per venue."""
+    This assertion has now been wrong twice, each time by generalising from whatever the
+    seed happened to contain:
+
+      * ``minor`` for all of XLON -- true only while the seed held no LSE-listed ETF.
+        Adding VWRL (GBP) broke it, exactly as CLAUDE.md predicted it would.
+      * ``major`` for every XLON ETF -- generalised from VWRL *alone*. Measured 24 Dec
+        2026 across 24 further London ETF lines: 14 quote GBP and **8 quote GBp**
+        (SEMG, COMG, LSPX, CEUR, ISF, NASL, MSED, HMWO, JMRE), two quote USD.
+
+    So there is no rule to assert beyond the real one: the unit comes from the source's
+    own currency string, per instrument. What this test pins is that nothing *invented*
+    it -- every XLON ETF must carry an explicit measured declaration in EXTRA_LISTINGS,
+    never a venue default, because `price_unit` is served to the app and a wrong `minor`
+    stores every price 100x small.
+    """
     lse = uni[uni["mic"] == "XLON"]
     if lse.empty:
         pytest.skip("no LSE rows in seed")
+
+    # Ordinary LSE shares really are pence, all 246 of them.
     shares = lse[lse["type"] == "stock"]
     assert (shares["price_unit"] == "minor").all(), \
         shares[shares["price_unit"] != "minor"]["symbol"].tolist()
+
+    # Every LSE ETF's unit must be an explicit measurement, not a default.
+    declared = {
+        r["ticker"]: r["price_unit"]
+        for r in sources.EXTRA_LISTINGS
+        if r["mic"] == "XLON" and r.get("price_unit")
+    }
     etfs = lse[lse["type"] == "etf"]
-    assert (etfs["price_unit"] == "major").all(), \
-        etfs[etfs["price_unit"] != "major"]["symbol"].tolist()
+    undeclared = sorted(set(etfs["symbol"]) - set(declared))
+    assert not undeclared, (
+        f"LSE ETF(s) took the venue default instead of a measured unit: {undeclared}"
+    )
+    wrong = [
+        s for s, u in zip(etfs["symbol"], etfs["price_unit"], strict=True)
+        if u != declared[s]
+    ]
+    assert not wrong, f"seed unit disagrees with the measured declaration: {wrong}"
+
+    # A minor unit only ever means pence here, whatever the row's type.
+    minor = lse[lse["price_unit"] == "minor"]
+    assert (minor["currency"] == "GBP").all(), \
+        minor[minor["currency"] != "GBP"]["symbol"].tolist()
+
     # Pence remains an LSE-only convention in this universe.
     non_lse_minor = uni[(uni["mic"] != "XLON") & (uni["price_unit"] == "minor")]
     assert non_lse_minor.empty, non_lse_minor["mic"].unique().tolist()
