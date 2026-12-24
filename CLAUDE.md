@@ -538,20 +538,21 @@ progresses and a schedule firing ahead of the backfill does nothing. Verified 18
       before closing: the item outlived the work by a day.
 - [ ] **Improve Nordic/Belgian resolution.** OMX Stockholm 30 yields 8 of 30 (Swedish share-class
       ticker format) and BEL 20 yields 11 of 21 (stale Wikipedia table).
-- [ ] **The intraday schedule has never once fired.** Checked 20 Dec 2026 against the
-      Actions API: workflow `Intraday` (459859504) has **2 runs, both `workflow_dispatch`**
-      from 18 Dec, and **zero `schedule` events** — Friday 19 Dec should have produced ~28.
-      It is `active`, its cron parses, and it sits on `main`. Monitor (twice daily),
-      housekeeping (daily) and EOD all fire on schedule from the same repo, so this is not
-      repo-level cron being disabled. The consequence is that `latest_quote` is only as
-      fresh as the last EOD run, not the ≤30 min `API.md` implies. **Do not conclude it
-      works from a successful manual dispatch** — that is precisely what the two existing
-      runs are.
-- [ ] **GitHub cron here is late by hours, not minutes.** The only two scheduled EOD runs
-      fired at **01:50 and 01:54 UTC against a `0 23` cron** — ~170 min late, well past the
-      "10–30 min" the gotcha above records. The second EOD cron (`0 12 * * 2-6`) has never
-      fired on its own; every midday run so far was a manual dispatch. Any freshness promise
-      pinned to a wall-clock time needs to assume a multi-hour tail.
+- [ ] **GitHub drops ~90% of this repo's cron firings and delays the rest by hours.**
+      The single most consequential operational fact here, measured 24 Dec 2026 over every
+      run the Actions API holds, and it **supersedes an earlier reading of "intraday has
+      never fired"** — on 20 Dec intraday genuinely had zero scheduled runs, and it started
+      firing on 21 Dec, so that conclusion was true when taken and wrong a day later. Check
+      a schedule over several days before calling it dead *or* healthy.
+      * **Intraday** (`*/30 8-21 * * 1-5`, 28 expected per weekday) delivered **1, 3, 3, 1**
+        firings on 21–24 Dec — about **11%** — and roughly a third land at 00:00–01:30 UTC,
+        i.e. hours *outside* the window they were scheduled in.
+      * **EOD** (`0 23` and `0 12`) fired at 02:59, 03:01, 03:39, 18:25 and 18:30 — **4 to
+        6 hours late**, far past the "10–30 min" the gotcha above records.
+      EOD survives this because each run re-fetches a multi-day window, so lateness costs
+      nothing. **Intraday does not:** `latest_quote` refreshes roughly 3× a day at
+      unpredictable times, while `API.md` promises ≤30 min. Either the promise changes or
+      the trigger does — a cron this unreliable cannot carry a freshness guarantee.
 - [ ] **`/v1/health` drops a job once a chattier one outruns it.** It reads the latest **20**
       `job_runs` rows and collapses them per job (`api/functions/v1/health.js`), so a job
       writing one row a day disappears behind one writing many. Measured 20 Dec: `eod` is
@@ -559,3 +560,37 @@ progresses and a schedule firing ahead of the backfill does nothing. Verified 18
       staleness, and nothing in the payload says a job is missing rather than fine. Same
       shape as the `db-max-rows` truncation fixed in P5: a silent cap inside the monitor.
       Needs a per-job latest (a view, as `market_freshness` was) rather than a bigger limit.
+- [x] **App-triggered instrument ingestion — investigated and declined, 24 Dec 2026.**
+      Asked whether the app could request an unknown ticker and have the database add it
+      automatically. **It is feasible**, and the research is worth keeping so it is not
+      re-derived, but the user chose to **keep adding instruments by request instead**, with
+      nothing entering the database unreviewed. Do not build it without asking again.
+      * It can never be *synchronous*. The edge has 10 ms of CPU (rule 10); resolving and
+        backfilling one instrument is ~2 min of Python. The best possible shape is
+        accept-now / ready-shortly, so the app needs a pending state either way.
+      * Speed is **not** the obstacle: single-slug backfill 52 s, load 36 s, actions 55 s,
+        measured on VWRL — about 2 min merged into one workflow.
+      * The obstacles are **trust and surface**: immediate triggering needs a
+        `contents: write` PAT held at a public, unauthenticated edge, and feeds
+        attacker-controlled input into a workflow holding `service_role` and the R2 keys
+        (rule 2's spirit). A scheduled drain avoids both and is unusable — see the cron
+        finding above.
+      * The *cheaper* fix for the actual symptom ("ETFs I need are missing") is that **ETF
+        coverage spans only ARCX and XETR** — no LSE, Euronext or SIX ETF listings exist in
+        the universe at all. Widening those venues would remove most misses with no new
+        machinery. Still open as an option.
+- [x] **Resolution from `(ticker, MIC)` alone is safe — measured 24 Dec 2026.** The
+      gotchas above read as though a constituent-list name is *required* to resolve an
+      identity. It is not: `figi.pick` filters to the venue's exchCode **first**, and that
+      usually leaves a single candidate, which needs no discriminator. Tested with a cold
+      cache and `names=None` — the way any ad-hoc request arrives — `BA`, `EWG`, `ULVR`,
+      `UTG` and `SHC` on XLON all returned **exactly the FIGI the curated seed holds**,
+      including the `BA` → `BA/` dotted-form retry. The name breaks ties between several
+      *same-venue* listings, which is the rare case. **What is still unsafe is a ticker
+      with no venue**: `VWRL` alone has four real listings, and picking one stores another
+      exchange's prices under the wrong slug. Always require a MIC; never infer one.
+- [x] **First unattended full-universe EOD runs — passed, 22–24 Dec 2026.** Five scheduled
+      runs, all `success`, **42–62 min against `timeout-minutes: 180`**. At ~2.3 s per
+      instrument that leaves room for roughly **3,000 more instruments** before EOD is the
+      binding limit; Postgres (74 KB per instrument, 122 MB of 500 MB) allows ~5,100. **EOD
+      runtime, not storage, is what caps how far the universe can grow.**
