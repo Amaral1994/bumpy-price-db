@@ -137,6 +137,16 @@ def build_rate_table(currencies: set[str]) -> RateTable:
 # Total cost: 14,304 rows of 9.77M (0.15%). Keyed by slug, which is immutable (rule 4);
 # `check_floors` asserts every key still exists so a stale entry fails loudly instead of
 # quietly doing nothing -- the mistake YAHOO_OVERRIDES in the CSV would have made.
+#
+# IRDM (added 26 Dec 2026) is a floor for a **different reason**, and the distinction
+# matters: those rows are not corrupt, they belong to another company. Iridium's listing
+# began life as GHL Acquisition Corp, a SPAC, and only became Iridium on 2009-09-29 --
+# before which the "price" is a cash trust, pinned between $8.80 and $9.92 for 17 months
+# and then gapping from $10.70 to open at $12 on the merger. The data-quality split is
+# exact and independent of that argument: of 4,718 rows, **every one** of the 67
+# zero-volume rows, 9 rows dated on days the XNAS calendar says the market was shut
+# (Good Friday, 4 July, Thanksgiving, Christmas) and 116 flat-OHLC filler rows falls
+# before the merger, and the 4,331 rows after it have none of any kind.
 HISTORY_FLOOR: dict[str, date] = {
     "bbg000c0m876-xlon": date(1999, 5, 5),   # ULVR  104 bad points, drops 2,828 rows
     "bbg000bf7w87-xlon": date(1998, 7, 30),   # SVS     1 bad points, drops 2,616 rows
@@ -150,6 +160,8 @@ HISTORY_FLOOR: dict[str, date] = {
     "bbg0149n4yb9-xlon": date(1997, 7, 2),   # SHEL    1 bad points, drops 219 rows
     "bbg000bf33f7-xlon": date(1989, 1, 27),   # TATE    1 bad points, drops 150 rows
     "bbg000bzt267-xlon": date(1990, 4, 28),   # PNN     3 bad points, drops 100 rows
+    # Not corruption: a predecessor entity. See the note above.
+    "bbg001t21jt7-xnas": date(2009, 9, 29),   # IRDM  GHL Acquisition Corp before this
 }
 
 

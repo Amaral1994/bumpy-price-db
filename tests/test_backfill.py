@@ -71,3 +71,45 @@ def test_the_floors_cover_the_instruments_that_were_measured_bad():
     symbols = {by_slug[s] for s in HISTORY_FLOOR}
     assert {"ULVR", "COA", "BA"} <= symbols
     assert not ({"BTRW", "GDWN", "PAG"} & symbols)
+
+
+def test_iridium_is_floored_at_the_merger_not_at_its_first_trade():
+    """The only floor whose reason is a *predecessor entity* rather than corruption.
+
+    Iridium's listing was GHL Acquisition Corp, a SPAC, until 2009-09-29. The earlier
+    rows are not bad data -- they are a cash trust's price, and storing them under
+    Iridium's identity would be the same error as serving one venue's prices under
+    another's. Pinned because the date is a fact about the company, not a judgement
+    call, and because `slug` is immutable so the floor cannot be renegotiated cheaply.
+    """
+    from datetime import date
+
+    from pricedb.backfill import HISTORY_FLOOR
+
+    assert HISTORY_FLOOR["bbg001t21jt7-xnas"] == date(2009, 9, 29)
+
+
+def test_the_floor_removes_every_defective_iridium_row():
+    """Measured: the SPAC era holds 100% of the defects and the Iridium era holds none.
+
+    If a re-export ever changes that split, the floor is no longer doing this job and
+    the assumption behind it needs re-checking rather than silently decaying.
+    """
+    from datetime import date
+    from pathlib import Path
+
+    import pytest
+
+    from pricedb.backfill import apply_floor
+    from pricedb.sources.csvfile import CsvSource
+
+    if not Path("manual-history-search/IRDM.csv").exists():
+        pytest.skip("IRDM.csv not present")
+
+    bars = CsvSource("manual-history-search").get_daily_history("IRDM")
+    kept, dropped = apply_floor("bbg001t21jt7-xnas", bars)
+
+    assert dropped > 0
+    assert kept[0].trade_date >= date(2009, 9, 29)
+    assert not [b for b in kept if b.volume == 0], "a zero-volume bar is filler, not a session"
+    assert not [b for b in kept if b.open == b.high == b.low == b.close]
