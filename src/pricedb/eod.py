@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
-from .backfill import TARGET_CURRENCIES, build_rate_table, load_universe
+from .backfill import TARGET_CURRENCIES, build_rate_table, live_rows, load_universe
 from .fx import RateTable, convert_series
 from .history import (
     NATIVE,
@@ -417,6 +417,10 @@ def run(
     concurrency: int = DEFAULT_CONCURRENCY,
 ) -> list[EodResult]:
     rows = load_universe(limit=limit)
+    rows, imported = live_rows(rows)
+    if imported:
+        print(f"eod: skipping {len(imported)} manually imported instrument(s) with no "
+              f"provider series: {', '.join(sorted(imported))}")
     store = make_store(store_root)
 
     if only_backfilled:

@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 from . import db
-from .backfill import load_universe
+from .backfill import live_rows, load_universe
 from .eod import backfilled_slugs
 from .normalise import to_major
 from .sources.base import SourceError
@@ -90,7 +90,9 @@ def run(
     summary = IntradaySummary()
     store = make_store(store_root)
 
-    universe = load_universe(limit=limit)
+    universe, imported = live_rows(load_universe(limit=limit))
+    if imported:
+        print(f"intraday: skipping {len(imported)} manually imported instrument(s)")
     known = backfilled_slugs(store)
     rows = [r for r in universe if r["slug"] in known]
     summary.considered = len(rows)

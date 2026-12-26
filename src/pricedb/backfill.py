@@ -68,6 +68,24 @@ def load_universe(path: Path = SEED, *, limit: int | None = None,
     return rows[:limit] if limit else rows
 
 
+def live_rows(rows: list[dict[str, str]]) -> tuple[list[dict[str, str]], list[str]]:
+    """Split off instruments that have no provider series to refresh.
+
+    An empty `yahoo_symbol` means Yahoo has nothing usable for this listing -- not that
+    the instrument is unknown. IRDM is the case that forced this: Yahoo still answers for
+    the ticker, but only with MONTHLY bars dressed as a daily series, so its history came
+    from a manual CSV import instead. Letting EOD fetch it nightly would mean asking the
+    one provider we know is wrong about it, forever, and risking a bogus bar landing in a
+    series that is finished and correct.
+
+    The backfill does NOT use this: a CSV import is keyed by `symbol`, not by the Yahoo
+    mapping column, so a blank mapping is exactly right there too.
+    """
+    live = [r for r in rows if (r.get("yahoo_symbol") or "").strip()]
+    imported = [r["slug"] for r in rows if not (r.get("yahoo_symbol") or "").strip()]
+    return live, imported
+
+
 def _load_state() -> dict:
     if STATE.exists():
         return json.loads(STATE.read_text())

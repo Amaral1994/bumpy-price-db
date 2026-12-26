@@ -182,12 +182,23 @@ def test_exchange_metadata_matches_the_mic(uni):
 
 
 def test_yahoo_symbol_is_consistent_with_ticker_and_mic(uni):
+    """Where a Yahoo mapping exists it must be the generated one -- an edited CSV would
+    be reverted by the next `universe.build` (the YAHOO_OVERRIDES lesson).
+
+    A **blank** mapping is a different statement: Yahoo has no usable series for this
+    listing, so EOD and intraday must not fetch it. Only a manually imported instrument
+    may say that, and it still needs a `symbol`, which is what the import is keyed on.
+    """
+    present = uni[uni["yahoo_symbol"].notna()]
     mismatched = [
         (r.symbol, r.mic, r.yahoo_symbol)
-        for r in uni.itertuples(index=False)
+        for r in present.itertuples(index=False)
         if r.yahoo_symbol != yahoo_symbol(r.symbol, r.mic)
     ]
     assert not mismatched, mismatched[:5]
+
+    blank = uni[uni["yahoo_symbol"].isna()]
+    assert blank["symbol"].notna().all(), blank.head(3).to_dict("records")
 
 
 def test_cross_listings_are_linked_by_share_class(uni):

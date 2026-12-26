@@ -448,6 +448,58 @@ Update "Using" as the system grows.
   check `dataGranularity`, the same lesson as `max(frame.index)` not being evidence of a
   close. So a delisted holding is not a backlog item — it needs a provider that keeps
   delisted series, and none of ours does.
+  **Resolved for `IRDM` on 26 Dec 2026 by importing a Google Sheets export**
+  (`GOOGLEFINANCE("NASDAQ:IRDM","all",…)`, 1,749 daily rows, 2020-01-02 → 2026-12-16).
+  Two things made that safe rather than hopeful: Iridium **never split**, so
+  split-adjusted and unadjusted closes are the same number and the adjustment basis
+  cannot be wrong; and the export matched Yahoo's surviving monthly series on **85
+  month-end closes, exactly to the cent**, which is an independent check on both the
+  values and the scale. `ASTR` and `CBSX` stay unaddable — Google has neither.
+- **A withdrawn composite FIGI is the one case rule 4 cannot key (26 Dec 2026).** When a
+  security delists, OpenFIGI stops returning its composite altogether — not a stale row,
+  an absence. For Iridium's Nasdaq line, `(IRDM, US)` and the bare ticker both answer *No
+  identifier found*, and an exhaustive `/v3/search` returns only two **Milan** lines
+  (composite `BBG01TNY4GR6`) plus Iridium debt. Keying on the Milan composite would have
+  stored Nasdaq USD prices under a Milan identity — the `IHG.L` mistake made on purpose.
+  The **share class** survives a delisting, so the slug keys on that instead:
+  `bbg001t21jt7-xnas` from `BBG001T21JT7`. `0009` makes `composite_figi` nullable, adds a
+  check that one FIGI or the other sits behind every immutable slug, and a generated
+  `identity_kind` so the exception is queryable rather than inferred at each call site.
+  **The instruments upsert had to move from `on conflict (composite_figi, mic)` to
+  `on conflict (slug)`** — a null can never match that target, so the load would have
+  inserted and then failed on the unique slug. Use this only for a withdrawn composite:
+  `key_figi` in `EXTRA_LISTINGS` must be stated, never inferred, because `slug` is an R2
+  object path.
+- **An imported instrument must be held back from EOD and intraday.** Both jobs take
+  their instrument list from the seed intersected with what exists in R2, so the moment
+  `IRDM` had history it was in scope — and the provider they would ask is the one already
+  known to serve it as monthly bars. A blank `yahoo_symbol` is the signal ("Yahoo has no
+  usable series"), `backfill.live_rows` applies it, and the backfill is unaffected because
+  a CSV import is keyed on `symbol`. `actions.py` already filtered on
+  `is_active and yahoo_symbol is not null`, which is why it needed no change.
+  Separately, **a delisted instrument left `is_active` makes `/v1/health` read `degraded`
+  for ever**: `market_freshness` compares each active instrument against its venue's
+  newest date, and a dead series can never catch up. `0010` deactivates it. Nothing is
+  hidden — no endpoint filters on `is_active`, so `/v1/instruments` still returns the row
+  and now reports `is_active: false`, which is what lets an app say "delisted" instead of
+  showing a ten-day-old price as current.
+- **Paying a data provider does not buy redistribution, and cancelling is worse**
+  (researched 26 Dec 2026, so it is not re-derived). Every provider checked separates
+  *use* from *redistribution*, and a public unauthenticated API is the latter.
+  **Massive (ex-Polygon)** is the best technical fit — *"They stay. Delisted companies
+  keep their history exactly as it was published"*, and an `adjusted` parameter whose
+  default is split-adjusted, matching our element 4 exactly — but Business Terms §6.1(e)
+  forbid using it to build *"any data feed, API, or other product or service that
+  delivers Information as a substitute for obtaining it from Massive"*, which is a
+  description of `/v1/history`, at **$2,499/mo**. Free Basic is 2 years and personal-use
+  only. **Tiingo** Power is $30/mo for 30+ years but "Internal Use Only", and on
+  cancellation you *"must promptly and permanently delete all Tiingo Data"*.
+  **Intrinio** needs $1,099/mo for 50+ years and requires deletion within 30 days, with
+  certification. **Sharadar** has exactly the keep-what-you-downloaded right, but only
+  after **twelve paid months** — priced precisely to stop a two-month raid. **EODHD** is
+  €2,499/mo for bulk and silent on retention (silence is not permission).
+  **stockanalysis.com**'s terms page 404s and Pro is 1 download/day, not bulk.
+  So the subscribe-download-cancel plan fails on the licence, not the price.
 - **Licensing:** Yahoo's and Stooq's terms forbid redistribution; serving their data through a
   public API is accepted risk per `BRIEF.md` §2. Rules 3–5 exist so a licensed provider can
   replace them without a schema or API change.
@@ -485,6 +537,7 @@ Each phase must end with a working, testable result.
 | P10 history encoding | ✅ done | 2026-12-20 | **`/v1/history` was unreadable by any HTTP client.** `content-encoding: gzip` made the runtime compress the stored gzip a *second* time (`encodeBody: "manual"` is the control). Fixing that exposed the worse bug underneath: two concatenated gzip members, of which **Chromium silently decodes only the first** — dropping the current year. History is now one member built from raw deflate fragments; `x-rows` makes a short read detectable. **All 1,646 instruments re-backfilled into the new format and verified one by one** — rows delivered to a real HTTP client equal `x-rows` for every slug. 263 Python + 44 edge tests. |
 | P11 LSE coverage | ✅ partial | 2026-12-24 | **24 London ETF lines promoted** — funds already held on Xetra whose London line carries 1.3–15.1 years more history. Identity verified two independent ways (ID_ISIN enumeration and `(ticker, XLON)`) agreeing on all 25 candidates. `currency`/`price_unit` measured per row: 14 GBP, 8 GBp, 2 USD — **no venue rule and no type rule exists**. `x-rows` decay found and fixed. 305 Python tests. **Alias layer still to build.** |
 | P12 holdings gap-fill | ✅ done | 2026-12-26 | **18 listings added from a holdings export**, and two silent resolver gaps closed in the process: `securityType: "ADR"` was refused outright (losing 7 S&P 500 / Nasdaq-100 members), and a dotted ticker resolved to nothing at OpenFIGI, so **Berkshire Hathaway was absent from an S&P 500 universe**. Identity verified two independent ways, 18/18. 61,331 rows; `x-rows` matches delivered rows on every spot-check. 325 Python tests. |
+| P13 delisted import | ✅ partial | 2026-12-26 | **`IRDM` imported from a Google Sheets export** — 1,749 daily rows, verified against Yahoo's monthly series on 85 month-ends **exactly to the cent**. `CsvSource` puts a hand-exported file behind the `PriceSource` boundary and **infers the date ordering rather than assuming it**, because a spreadsheet carries its exporting machine's locale. **Rule 4 gains its first exception** (0009): a withdrawn composite keys on the share class instead. `ASTR` and `CBSX` remain unaddable. 342 Python tests. |
 
 ### Full universe loaded (19 Dec 2026)
 
@@ -494,7 +547,8 @@ ETF on London, `bbg0032423s3-xlon`) was added on request — 3,683 rows from 201
 52 dividends, GBP major units. It is the first instrument added by
 `pricedb.universe.add` rather than by a rebuild, and the first genuine LSE-listed ETF.
 **1,671 since 24 Dec 2026**, when 24 more London ETF lines were promoted (below), and
-**1,689 since 26 Dec 2026**, when 18 listings from a user's holdings export were added
+**1,690 since 26 Dec 2026**, when `IRDM` was imported from a manual CSV (below), and
+**1,689** before that, when 18 listings from a user's holdings export were added
 (61,331 rows; `EUNL` on Frankfurt and `VFEM` on London by choice of venue, the rest US). Postgres hot slice **122 MB of 500 MB**, 817k `daily_prices` rows.
 `/v1/health` reports `ok` across **15 venues**. Three instruments were removed or fixed
 along the way — see the `YFTzMissingError` gotcha.
@@ -557,26 +611,18 @@ progresses and a schedule firing ahead of the backfill does nothing. Verified 18
 
 ### Open items
 
-- [ ] **Delisted holdings have no source (raised 26 Dec 2026, blocked on a decision).**
-      `ASTR`, `IRDM` and `CBSX` were requested and **could not be added**: no FIGI and no
-      daily prices (see the gotcha). A portfolio tracker genuinely needs these — someone
-      who held Astra Space still owns that history — so this is a real product gap, not a
-      refusal. The options, none free of a cost:
-      * **Tiingo** — 30+ years, 500 symbols/mo, 1,000 req/day on the free tier, and the
-        best technical fit. But its terms say **"You may not redistribute the data in any
-        form"**, for Basic, Power *and* Commercial accounts, with redistribution routed
-        through sales. That is categorically unlike Yahoo/Stooq, where `BRIEF.md` §2
-        accepts an *ambiguous* risk; Tiingo forbids it in writing. Needs the user's own
-        account, and a deliberate decision to breach a licence. Delisted retention is also
-        **not documented** — it would have to be tested before relying on it.
-      * **Alpha Vantage** — cannot do it at all: 100 daily bars on free (ledger corrected).
-      * **A one-off import** of history the user already holds or is licensed to use,
-        written to R2 through a `PriceSource` adapter like any other with `source` recorded
-        (rules 3 and 5). $0, no new provider, no licence question. Does not generalise.
-      * **A tombstone row** — carry the instrument with `is_active = false` and no history
-        so the app can say "delisted, history unavailable" instead of 404ing. Blocked as
-        things stand: rule 4 needs a `(compositeFIGI, MIC)` and OpenFIGI has withdrawn all
-        three, so this needs a decision on what keys a dead listing.
+- [x] **`IRDM` imported, 26 Dec 2026; `ASTR` and `CBSX` still have no source.**
+      Resolved by a Google Sheets export through `CsvSource` — $0, no new provider, and
+      verified two ways (see the gotchas). The other two have nothing to import:
+      Google returns no rows for either, OpenFIGI has withdrawn all three identities, and
+      Yahoo 404s `ASTR` and `CBDX.L`. **The paid options were researched and all fail on
+      the licence rather than the price** (recorded in the gotchas above, so do not
+      re-derive them): no provider checked permits a public unauthenticated API at any
+      tier, and Tiingo, Intrinio and Sharadar require deletion on cancellation.
+      What remains for those two is a history export the user already holds or is
+      licensed to use, imported the same way. A **tombstone row** is no longer blocked
+      on the identity question — 0009 settled what keys a dead listing — but the user
+      declined it on 26 Dec 2026, so do not build it without asking again.
 
 - [ ] **Audit the index collections against the indices themselves.** `sp500+ndx100`
       produced 504 rows and **nothing ever compared that to the index**. Two separate

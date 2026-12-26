@@ -146,3 +146,37 @@ def test_the_live_endpoints_refuse_rather_than_return_nothing(tmp_path):
 def test_it_satisfies_the_price_source_protocol():
     from pricedb.sources.base import PriceSource
     assert isinstance(CsvSource("."), PriceSource)
+
+
+# --- keeping an imported instrument out of the jobs that would refetch it ----------
+
+def test_an_instrument_with_no_yahoo_symbol_is_held_back_from_the_live_jobs():
+    """EOD and intraday fetch by `yahoo_symbol`; a blank one means there is nothing
+    usable to fetch. IRDM is why: Yahoo still answers for the ticker, with monthly bars
+    pretending to be daily, so asking it nightly could only ever corrupt a finished
+    series."""
+    from pricedb.backfill import live_rows
+
+    rows = [
+        {"slug": "a-xnas", "yahoo_symbol": "AAPL"},
+        {"slug": "b-xnas", "yahoo_symbol": ""},
+        {"slug": "c-xnas", "yahoo_symbol": "   "},
+        {"slug": "d-xnas"},
+    ]
+    live, imported = live_rows(rows)
+    assert [r["slug"] for r in live] == ["a-xnas"]
+    assert imported == ["b-xnas", "c-xnas", "d-xnas"]
+
+
+def test_the_seed_holds_iridium_back_but_keeps_it_backfillable():
+    """The CSV import is keyed on `symbol`, so a blank Yahoo mapping does not strand it."""
+    import csv as _csv
+    from pathlib import Path
+
+    with Path("seed/universe.csv").open(newline="") as fh:
+        row = next(r for r in _csv.DictReader(fh) if r["slug"] == "bbg001t21jt7-xnas")
+    assert row["yahoo_symbol"] == ""
+    assert row["symbol"] == "IRDM"
+    assert row["composite_figi"] == ""          # withdrawn: keyed on the share class
+    assert row["share_class_figi"] == "BBG001T21JT7"
+    assert row["slug"] == "bbg001t21jt7-xnas"
