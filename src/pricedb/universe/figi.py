@@ -35,8 +35,15 @@ CACHE = Path(".cache/figi.v2.json")
 #   Preference       preference shares are not common equity.
 # To admit investment trusts later, add "Closed-End Fund" to STOCK_TYPES — nothing else
 # needs to change.
+#
+# "ADR" admitted 26 Dec 2026. A depositary receipt is how a foreign company's equity
+# actually trades on a US venue, in USD, under its own FIGI — to a holder it is the
+# position, not a wrapper around one. Excluding it refused NIO, XPEV and CMPS on request,
+# and had already dropped **seven S&P 500 / Nasdaq-100 members** into unresolved.csv
+# (ARM, SNY, PDD, ARGX, NTES, SKHY, ONC), so the exclusion was losing index constituents
+# the universe claims to cover rather than keeping exotica out.
 ETP_TYPES = {"ETP"}
-STOCK_TYPES = {"Common Stock", "REIT"}
+STOCK_TYPES = {"Common Stock", "REIT", "ADR"}
 
 
 def _batch_size() -> int:
@@ -218,25 +225,43 @@ def resolve(
 
     _save_cache(cache)
 
-    # LSE tickers that carry a trailing dot are written by Bloomberg with a slash:
-    # BAE Systems is `BA.` on the LSE and `BA/` at OpenFIGI. Queried bare, `BA` returns
-    # no London line at all -- only Boeing's XL/E1/EU rows -- so the seed stored
-    # **Boeing's FIGI** under a slug claiming BAE Systems on XLON, while Yahoo's `BA.L`
-    # served the real BAE prices. A bare ticker that collides with a foreign company is
-    # the worst shape this can take, because it resolves confidently to the wrong thing.
+    # Bloomberg writes a dot in a ticker as a slash, and OpenFIGI follows it. Two shapes:
+    #
+    #   trailing  BAE Systems is `BA.` on the LSE and `BA/` at OpenFIGI. Queried bare,
+    #             `BA` returns no London line at all -- only Boeing's XL/E1/EU rows -- so
+    #             the seed stored **Boeing's FIGI** under a slug claiming BAE Systems on
+    #             XLON, while Yahoo's `BA.L` served the real BAE prices. A bare ticker
+    #             that collides with a foreign company is the worst shape this takes,
+    #             because it resolves confidently to the wrong thing.
+    #   infix     a US share class: Berkshire Hathaway Cl B is `BRK.B` everywhere a human
+    #             writes it and `BRK/B` at OpenFIGI. This one does not resolve wrongly, it
+    #             simply returns nothing -- which is why **no dotted ticker at all reached
+    #             the seed** and Berkshire, a top-five S&P 500 constituent, was absent
+    #             until 26 Dec 2026 along with Brown-Forman. A silent gap in the index the
+    #             universe is built from, from the same convention, found by a holdings
+    #             list rather than by any check here.
+    #
+    # So the retry is not LSE-only: substitute the dot wherever there is one, and append
+    # the slash only for a venue that writes it trailing.
+    def _dotted(ticker: str, mic: str) -> str | None:
+        if "." in ticker:
+            return ticker.replace(".", "/")
+        if VENUE_EXCH_CODES.get(mic) == frozenset({"LN"}):
+            return f"{ticker}/"
+        return None
+
     retry = [
         p for p in pairs
-        if cache.get(f"{p[0]}|{p[1]}", {}).get("rejected") == "no_listing_on_venue"
-        and VENUE_EXCH_CODES.get(p[1]) == frozenset({"LN"})
+        if cache.get(f"{p[0]}|{p[1]}", {}).get("rejected")
+        in {"no_listing_on_venue", "no_figi"}
+        and _dotted(*p)
     ]
     if retry:
         if progress:
-            print(f"  retrying {len(retry)} LSE ticker(s) in dotted form", flush=True)
+            print(f"  retrying {len(retry)} ticker(s) in dotted form", flush=True)
         for i in range(0, len(retry), size):
             chunk = retry[i : i + size]
-            jobs = [
-                {"idType": "TICKER", "idValue": f"{t}/", "micCode": m} for t, m in chunk
-            ]
+            jobs = [_job(_dotted(t, m), m) for t, m in chunk]
             try:
                 r = requests.post(ENDPOINT, json=jobs, headers=headers, timeout=60)
                 r.raise_for_status()

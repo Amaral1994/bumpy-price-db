@@ -123,3 +123,75 @@ def test_every_seeded_mic_has_a_venue_code():
 
     mics = {r["mic"] for r in csv.DictReader(open("seed/universe.csv"))}
     assert not (mics - set(VENUE_EXCH_CODES)), "seeded MIC with no exchCode mapping"
+
+
+# ---------------------------------------- dotted tickers and ADRs (26 Dec 2026)
+
+def test_a_depositary_receipt_is_a_stock():
+    """An ADR is how a foreign company's equity trades on a US venue, in USD.
+
+    Refusing the type did not keep exotica out -- it dropped seven S&P 500 / Nasdaq-100
+    members (ARM, SNY, PDD, ARGX, NTES, SKHY, ONC) into unresolved.csv, in a universe
+    whose whole claim is to cover those indices.
+    """
+    from pricedb.universe.figi import classify
+
+    assert classify("ADR") == "stock"
+    assert classify("Common Stock") == "stock"
+    assert classify("ETP") == "etf"
+    # Still excluded, deliberately: BRIEF.md 2 keeps funds out.
+    assert classify("Closed-End Fund") is None
+    assert classify("Preference") is None
+
+
+def test_a_dotted_us_ticker_is_retried_as_a_slash():
+    """`BRK.B` is `BRK/B` at OpenFIGI, and the bare query returns nothing at all.
+
+    Unlike the LSE `BA.`/`BA/` case this never resolved *wrongly*, so nothing flagged
+    it -- it just meant no dotted ticker ever reached the seed, and Berkshire Hathaway,
+    a top-five S&P 500 constituent, was absent until a holdings list turned it up.
+    The retry must cover an infix dot on a US venue, not only a trailing one on XLON.
+    """
+    from pricedb.universe import figi
+
+    jobs = []
+
+    class _Resp:
+        status_code = 200
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            # Nothing for the bare form; the real listing only for the slashed one.
+            return [
+                {"data": []} if j["idValue"] == "BRK.B"
+                else {"data": [{"name": "BERKSHIRE HATHAWAY INC-CL B",
+                                "compositeFIGI": "BBG000DWG505",
+                                "figi": "BBG000DWG505",
+                                "shareClassFIGI": "BBG001S90346",
+                                "exchCode": "US",
+                                "securityType": "Common Stock"}]}
+                for j in jobs[-1]
+            ]
+
+    def _post(url, json=None, headers=None, timeout=None):
+        jobs.append(json)
+        return _Resp()
+
+    import pricedb.universe.figi as mod
+
+    orig = (mod.requests.post, mod.CACHE, mod._save_cache, mod._interval)
+    mod.requests.post = _post
+    mod.CACHE = mod.Path("/nonexistent/figi-test.json")
+    mod._save_cache = lambda c: None
+    mod._interval = lambda: 0  # the real 2.5 s spacing is rate limiting, not behaviour
+    try:
+        out = figi.resolve([("BRK.B", "XNYS")], progress=False)
+    finally:
+        mod.requests.post, mod.CACHE, mod._save_cache, mod._interval = orig
+
+    assert [j[0]["idValue"] for j in jobs] == ["BRK.B", "BRK/B"], jobs
+    # A US venue must query by exchCode, not micCode -- XNAS/XNYS return no match.
+    assert jobs[1][0].get("exchCode") == "US" and "micCode" not in jobs[1][0]
+    assert out[("BRK.B", "XNYS")]["composite_figi"] == "BBG000DWG505"
