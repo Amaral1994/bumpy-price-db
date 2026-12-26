@@ -200,3 +200,6 @@ EXH3,XETR,ucits_etf_top,,,no_figi
 EXV2,XETR,ucits_etf_top,,,no_figi
 AD,XBRU,bel20,BBG00DGHM1G2,Common Stock,"no_source_for_venue:Ahold Delhaize's Brussels line is real but Yahoo carries only the Amsterdam line, which is already seeded as bbg000bbbbr6-xams"
 DL,XBRU,bel20,BBG00424SSQ0,Common Stock,"delisted:OpenFIGI returns 'No identifier found' for the composite FIGI (Delta Lloyd, acquired 2017)"
+ASTR,XNAS,holdings_request,,,"delisted:OpenFIGI returns no identifier for ticker or for ISIN US04634X2027, and Yahoo 404s the symbol outright (Astra Space, taken private 2024). No identity and no prices from any source reachable on the free tier."
+IRDM,XNAS,holdings_request,,,"delisted:OpenFIGI no longer returns a Nasdaq composite (only a Milan secondary line), and Yahoo has downgraded the series to MONTHLY -- range=max gives 226 bars with dataGranularity '1mo', daily returns 1 bar. Both lines stop 2026-12-16. Monthly bars must not be written into a daily series."
+CBSX,XLON,holdings_request,,,"delisted:ISIN IE00BG5J1M21 is HANetf Medical Cannabis UCITS ETF, which OpenFIGI knows only as CBDX on segment codes B3/B4/L1/L3/X9/PO -- no composite on any venue we cover. CBDX.L and CBDX.DE both 404 at Yahoo. Fund appears closed."

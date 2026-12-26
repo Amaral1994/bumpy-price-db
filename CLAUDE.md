@@ -76,9 +76,9 @@ Update "Using" as the system grows.
 | D1 | 5 GB, 5M rows read/day, **100k rows written/day** | — | weak Plan B: backfill alone would take ~80 days |
 | GitHub Actions | free on public repo + standard runners | — | does not consume the $12/mo allowance |
 | Frankfurter | no key, no quota | 7,155 rates/currency | EUR-base from 1999-01-04; commercial use permitted; self-hostable |
-| Stooq | key via CAPTCHA, undocumented daily cap | — | bulk ZIPs at `stooq.com/db/h/` for backfill |
+| Stooq | **unreachable as of 26 Dec 2026** | — | every path now returns a JS proof-of-work bot gate, `/q/d/l/` and the `/db/` bulk ZIPs alike, for `aapl.us` as much as anything obscure. Passing it means defeating bot detection, so **Stooq is off the table as the second source**, not merely awkward |
 | OpenFIGI | 10 jobs/req, 25 req/min, no key | 1,847 lookups (cached) | identity resolution; ~8 min for the universe |
-| Alpha Vantage | 25/day (5/min) | — | fallback / spot check only |
+| Alpha Vantage | 25/day (5/min), **`outputsize=full` is premium** | — | so the free tier serves only the latest **100 daily bars**. Spot checks only — it cannot backfill anything, which the earlier "fallback" note implied it could |
 | Twelve Data | 800/day (8/min) | — | fallback / spot check only |
 
 ## Known gotchas
@@ -435,6 +435,19 @@ Update "Using" as the system grows.
   ONC) into `unresolved.csv`. Admitted to `STOCK_TYPES` on 26 Dec 2026. `Closed-End Fund`
   and `Preference` stay excluded, deliberately. Note a rebuild will now also pick up those
   seven, which is a widening of the universe, not a correction to an existing key.
+- **A delisted instrument loses its identity *and* its prices, and Yahoo hides the loss
+  behind a series that still looks whole.** Asked on 26 Dec 2026 for three delisted
+  holdings (`ASTR`, `IRDM`, `CBSX`), every route failed, and each failed differently:
+  OpenFIGI returns *no identifier* for all three — by ticker **and** by ISIN — so there is
+  no `(compositeFIGI, MIC)` to key on at all (rule 4), which is the `DL.BR` test again.
+  Yahoo 404s `ASTR` and `CBDX.L`. The trap is `IRDM`: `range=max` returns **226 bars from
+  2008 to 2026 that read exactly like a price series**, and only `dataGranularity: "1mo"`
+  says they are *monthly* — `interval=1d` over the same span returns one bar. Writing
+  those into a daily series would have produced a chart with 18 years of plausible,
+  silently wrong daily closes. **`chart` returning bars is not evidence of daily bars**;
+  check `dataGranularity`, the same lesson as `max(frame.index)` not being evidence of a
+  close. So a delisted holding is not a backlog item — it needs a provider that keeps
+  delisted series, and none of ours does.
 - **Licensing:** Yahoo's and Stooq's terms forbid redistribution; serving their data through a
   public API is accepted risk per `BRIEF.md` §2. Rules 3–5 exist so a licensed provider can
   replace them without a schema or API change.
@@ -543,6 +556,27 @@ progresses and a schedule firing ahead of the backfill does nothing. Verified 18
 50 instruments processed, 1,598 skipped. `--all` overrides.
 
 ### Open items
+
+- [ ] **Delisted holdings have no source (raised 26 Dec 2026, blocked on a decision).**
+      `ASTR`, `IRDM` and `CBSX` were requested and **could not be added**: no FIGI and no
+      daily prices (see the gotcha). A portfolio tracker genuinely needs these — someone
+      who held Astra Space still owns that history — so this is a real product gap, not a
+      refusal. The options, none free of a cost:
+      * **Tiingo** — 30+ years, 500 symbols/mo, 1,000 req/day on the free tier, and the
+        best technical fit. But its terms say **"You may not redistribute the data in any
+        form"**, for Basic, Power *and* Commercial accounts, with redistribution routed
+        through sales. That is categorically unlike Yahoo/Stooq, where `BRIEF.md` §2
+        accepts an *ambiguous* risk; Tiingo forbids it in writing. Needs the user's own
+        account, and a deliberate decision to breach a licence. Delisted retention is also
+        **not documented** — it would have to be tested before relying on it.
+      * **Alpha Vantage** — cannot do it at all: 100 daily bars on free (ledger corrected).
+      * **A one-off import** of history the user already holds or is licensed to use,
+        written to R2 through a `PriceSource` adapter like any other with `source` recorded
+        (rules 3 and 5). $0, no new provider, no licence question. Does not generalise.
+      * **A tombstone row** — carry the instrument with `is_active = false` and no history
+        so the app can say "delisted, history unavailable" instead of 404ing. Blocked as
+        things stand: rule 4 needs a `(compositeFIGI, MIC)` and OpenFIGI has withdrawn all
+        three, so this needs a decision on what keys a dead listing.
 
 - [ ] **Audit the index collections against the indices themselves.** `sp500+ndx100`
       produced 504 rows and **nothing ever compared that to the index**. Two separate
