@@ -138,7 +138,15 @@ def make_record(
     # a delisted line still has a share class, and that is what the slug keys on
     # instead. It is never inferred -- a caller has to state it, because `slug` is an
     # R2 object path and cannot be changed once anything is written under it.
-    key = info.get("key_figi") or cfigi
+    # `slug_key` is the second, wider exception, and the last one: a listing whose
+    # composite AND share class have both been withdrawn has no FIGI to key on at all
+    # (measured on ASTR, 26 Dec 2026 -- see CLAUDE.md). It keys on the ticker instead,
+    # which is weaker than rule 4 wants and is why it must be stated, never inferred.
+    #
+    # It comes LAST, after the real composite. Put first it would let a stray `slug_key`
+    # silently re-key a live instrument onto its ticker -- and `slug` is an R2 object
+    # path, so that is not a mistake anything can undo.
+    key = info.get("key_figi") or cfigi or info.get("slug_key")
     if not key or not itype:
         reason = info.get("rejected") or (
             "no_figi" if not key else f"type_not_wanted:{stype}"

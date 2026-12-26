@@ -124,13 +124,20 @@ VENUE_EXCH_CODES: dict[str, frozenset[str]] = {
 # Keyed by (ticker, MIC) so the same ticker on another venue is unaffected.
 YAHOO_OVERRIDES: dict[tuple[str, str], str] = {
     ("NDA", "XCSE"): "NDA-DK.CO",   # Nordea Bank Abp: also -FI.HE and -SE.ST
+    # An EMPTY override means "Yahoo has no usable series for this listing", which is the
+    # signal `backfill.live_rows` reads to hold an instrument back from EOD and intraday.
+    # ASTR delisted in 2024 and Yahoo 404s it; its history came from Kibot instead.
+    ("ASTR", "XNAS"): "",
 }
 
 
 def yahoo_symbol(ticker: str, mic: str) -> str:
     """Map a canonical ticker + MIC to a Yahoo symbol (a mapping column, never a key)."""
     override = YAHOO_OVERRIDES.get((ticker, mic))
-    if override:
+    # `is not None`, not truthiness: an empty override is a deliberate statement that
+    # Yahoo has nothing usable here, and falling through would hand EOD a symbol to ask
+    # about every night -- the one thing a finished, imported series must be spared.
+    if override is not None:
         return override
     # Yahoo writes share-class dots as dashes everywhere: BRK.B -> BRK-B, BT.A -> BT-A.L
     return f"{ticker.replace('.', '-')}{YAHOO_SUFFIX.get(mic, '')}"

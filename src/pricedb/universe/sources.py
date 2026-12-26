@@ -230,6 +230,31 @@ def xetra_instruments() -> pd.DataFrame:
 # corrects the seed, but `instruments.price_unit` is served to the app, so it must be
 # right from the start. Set it only from a measured source currency string.
 EXTRA_LISTINGS: list[dict[str, str]] = [
+    # Added 26 Dec 2026 on request, so a delisted holding can be charted at all. ASTR is
+    # the one listing in this file with **no FIGI of either kind**: measured the same day,
+    # OpenFIGI has withdrawn its composite and never carried a share class for it, so
+    # `slug_key` keys the slug on the ticker (0014). That is weaker than rule 4 wants --
+    # a ticker is reassigned by exchanges and a FIGI is not -- and is stated here rather
+    # than inferred because `astr-xnas` becomes an R2 object path the moment anything is
+    # written under it.
+    #
+    # `security_type` is declared for the same reason: resolution cannot supply it when
+    # the identity does not exist, and `make_record` refuses a row with no type.
+    #
+    # History comes from Kibot, whose licence forbids sending price data to app users at
+    # every tier. Serving it is an accepted risk the user took on 26 Dec 2026, recorded in
+    # `sources.redistribution_ok = false` rather than in a comment alone.
+    {
+        "ticker": "ASTR",
+        "mic": "XNAS",
+        "name": "Astra Space, Inc.",
+        "isin": "US04634X2027",
+        "currency": "USD",
+        "price_unit": "major",
+        "slug_key": "astr",
+        "security_type": "Common Stock",
+        "source_list": "manual",
+    },
     {
         "ticker": "VWRL",
         "mic": "XLON",

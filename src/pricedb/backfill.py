@@ -162,7 +162,29 @@ HISTORY_FLOOR: dict[str, date] = {
     "bbg000bzt267-xlon": date(1990, 4, 28),   # PNN     3 bad points, drops 100 rows
     # Not corruption: a predecessor entity. See the note above.
     "bbg001t21jt7-xnas": date(2009, 9, 29),   # IRDM  GHL Acquisition Corp before this
+    # The same shape one week later, from a different provider. Kibot's unadjusted and
+    # split-adjusted variants both start 2020-10-06; the fully adjusted one starts
+    # 2021-07-01, and the 169 rows between are **Holicity**, the SPAC that became Astra
+    # Space on 30 June 2021. Measured 26 Dec 2026: those rows carry split-adjusted closes
+    # from 146.25 to 318.75 -- so they are NOT the flat cash trust an earlier note here
+    # claimed, they are a SPAC trading up into its merger, which is more plausible and
+    # therefore worse. Under Astra's identity they would read as a 2020 share price.
+    "astr-xnas": date(2021, 7, 1),   # ASTR  Holicity Inc. before this
 }
+
+
+#: Listings whose series is COMPLETE: they stopped trading, so `last_date` is final and
+#: will never advance. Still served -- `is_delisted` is a label, unlike `is_active`, which
+#: is the anon RLS policy and removes a row from the public API altogether (0010/0011).
+#:
+#: Declared here rather than set by a migration because a migration runs before `loaddb`
+#: creates the row, so `update ... where slug = ...` would match **nothing** and say so
+#: only by printing a 0 nobody reads. Applied on every load instead, which is idempotent
+#: and order-independent.
+DELISTED_SLUGS: frozenset[str] = frozenset({
+    "bbg001t21jt7-xnas",   # IRDM  Iridium, taken private 2026
+    "astr-xnas",           # ASTR  Astra Space, delisted 2024-07-17
+})
 
 
 def check_floors(rows: list[dict[str, str]]) -> None:
@@ -313,6 +335,7 @@ def completed_slugs(store: ObjectStore) -> set[str]:
 def run(
     *, limit: int | None, store_root: str, resume: bool, slugs: set[str] | None,
     pace: float, boundary: int | None = None, csv_dir: str | None = None,
+    kibot_archive: str | None = None,
 ) -> list[ItemResult]:
     rows = load_universe(limit=limit, slugs=slugs)
     # Checked against the whole universe, not the filtered rows: a --slug run must still
@@ -340,9 +363,20 @@ def run(
     # A CSV import is the same pipeline with a different adapter (rule 3): the series
     # is still normalised, validated, FX-converted and written to R2 identically, and
     # every row still records where it came from (rule 5).
-    source = CsvSource(csv_dir) if csv_dir else YahooSource()
-    if csv_dir:
+    if csv_dir and kibot_archive:
+        raise SystemExit("--csv-dir and --kibot-archive are alternatives, not both")
+    if kibot_archive:
+        # Reads bytes already on disk; makes no Kibot request. A *pull* may only run
+        # locally (the licence scope is two computers, which CI runners are not), and
+        # keeping the reader in its own class is what stops a backfill from becoming one.
+        from .sources.kibotarchive import KibotArchiveSource
+        source = KibotArchiveSource(make_store(kibot_archive))
+        print(f"source: Kibot archive at {kibot_archive} (no request is made)")
+    elif csv_dir:
+        source = CsvSource(csv_dir)
         print(f"source: manual CSV import from {csv_dir}")
+    else:
+        source = YahooSource()
     results: list[ItemResult] = []
     started = time.time()
 
@@ -412,11 +446,14 @@ def main() -> None:
     ap.add_argument("--pace", type=float, default=0.0, help="seconds between instruments")
     ap.add_argument("--csv-dir",
                     help="import from {dir}/{symbol}.csv instead of fetching from Yahoo")
+    ap.add_argument("--kibot-archive",
+                    help="import from an existing pricedb.archive store (no request is "
+                         "made); a filesystem path, or \"r2-raw\" for the private bucket")
     args = ap.parse_args()
 
     results = run(limit=args.limit, store_root=args.store, resume=args.resume,
                   slugs=set(args.slug) if args.slug else None, pace=args.pace,
-                  csv_dir=args.csv_dir)
+                  csv_dir=args.csv_dir, kibot_archive=args.kibot_archive)
     if not results:
         return
 

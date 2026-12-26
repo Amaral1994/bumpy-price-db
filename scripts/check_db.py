@@ -168,27 +168,46 @@ def main() -> int:
                 # instrument must have something immutable behind it. A row keyed on a
                 # share class is the delisted exception; a row with neither FIGI has no
                 # identity at all and must never exist.
+                # 0014 allows a row with neither FIGI, where both have been withdrawn.
+                # The invariant is no longer "has a FIGI" -- it is that such a row is
+                # keyed on something unique, which for `ticker_venue` is `(symbol, mic)`.
+                # A CHECK cannot express that; this can, and it also reports how many take
+                # the weak route, which is the number worth watching.
                 cur.execute(
                     "select slug from instruments "
-                    "where composite_figi is null and share_class_figi is null "
+                    "where identity_kind = 'ticker_venue' "
+                    "and (symbol is null or mic is null) "
                     "order by 1"
                 )
                 orphans = [r[0] for r in cur.fetchall()]
                 if orphans:
                     print(
-                        "FAIL  instrument(s) with no FIGI behind an immutable slug: "
-                        f"{', '.join(orphans)}",
+                        "FAIL  ticker_venue instrument(s) with nothing unique behind "
+                        f"an immutable slug: {', '.join(orphans)}",
                         file=sys.stderr,
                     )
                     return 1
                 cur.execute(
-                    "select count(*) from instruments where identity_kind = 'share_class'"
+                    "select identity_kind, count(*) from instruments "
+                    "group by 1 order by 2 desc"
                 )
-                (share_class,) = cur.fetchone()
+                kinds = dict(cur.fetchall())
                 print(
-                    f"PASS  every instrument has an identity "
-                    f"({share_class} keyed on a share class after a withdrawn composite)"
+                    "PASS  every instrument has an identity "
+                    f"({kinds.get('composite', 0)} composite, "
+                    f"{kinds.get('share_class', 0)} share class, "
+                    f"{kinds.get('ticker_venue', 0)} ticker+venue)"
                 )
+                if kinds.get("ticker_venue"):
+                    # Not a failure -- 0014 allows it deliberately -- but a ticker is
+                    # reassigned by exchanges and a FIGI is not, so the count is worth
+                    # seeing every run rather than discovering later.
+                    cur.execute(
+                        "select slug from instruments "
+                        "where identity_kind = 'ticker_venue' order by 1"
+                    )
+                    weak = ", ".join(r[0] for r in cur.fetchall())
+                    print(f"      keyed on ticker+venue, no FIGI exists: {weak}")
 
                 # Supabase free is 500 MB; CLAUDE.md estimates ~200 MB at full universe.
                 # Printing it each run is how that estimate gets checked against reality.

@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time
 
 from . import db
-from .backfill import TARGET_CURRENCIES, load_universe
+from .backfill import DELISTED_SLUGS, TARGET_CURRENCIES, load_universe
 from .history import read_series, rows_to_bars
 from .sources.base import SourceError
 from .sources.frankfurter import FrankfurterFx
@@ -159,6 +159,12 @@ def run(
         price_source = sources[PRICE_SOURCE]
 
         summary.instruments = db.write_instruments(cur, db.instrument_rows(universe))
+        # Applied on every load: a finished series must never read as merely stale, or
+        # the app renders a final close as a current price.
+        loaded = {r["slug"] for r in universe}
+        newly = db.mark_delisted(cur, sorted(DELISTED_SLUGS & loaded))
+        if newly:
+            print(f"  marked {newly} instrument(s) delisted")
     conn.commit()
 
     with conn.cursor() as cur:

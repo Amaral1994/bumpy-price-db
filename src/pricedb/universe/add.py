@@ -68,9 +68,10 @@ def add(ticker: str | None, mic: str | None, *, apply: bool) -> int:
             "figi": _opt(getattr(r, "figi", None)),
             "security_type": _opt(getattr(r, "security_type", None)),
             "key_figi": _opt(getattr(r, "key_figi", None)),
+            "slug_key": _opt(getattr(r, "slug_key", None)),
         }
         for r in cand.itertuples(index=False)
-        if _opt(getattr(r, "key_figi", None))
+        if _opt(getattr(r, "key_figi", None)) or _opt(getattr(r, "slug_key", None))
     }
     pairs = [(r.ticker, r.mic) for r in cand.itertuples(index=False)
              if (r.ticker, r.mic) not in declared]
@@ -78,8 +79,12 @@ def add(ticker: str | None, mic: str | None, *, apply: bool) -> int:
              for r in cand.itertuples(index=False)}
     ident = figi.resolve(pairs, names=names) if pairs else {}
     for pair, info in declared.items():
-        print(f"  declared identity for {pair[0]}.{pair[1]}: slug keys on "
-              f"{info['key_figi']} (composite withdrawn)")
+        if info.get("slug_key"):
+            print(f"  declared identity for {pair[0]}.{pair[1]}: slug keys on the "
+                  f"TICKER '{info['slug_key']}' -- no FIGI of either kind exists")
+        else:
+            print(f"  declared identity for {pair[0]}.{pair[1]}: slug keys on "
+                  f"{info['key_figi']} (composite withdrawn)")
     ident.update(declared)
 
     added, skipped = [], []

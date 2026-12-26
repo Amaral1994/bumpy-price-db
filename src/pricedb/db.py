@@ -219,11 +219,32 @@ def instrument_rows(seed_rows: Iterable[dict[str, str]]) -> list[tuple[Any, ...]
     ]
 
 
+MARK_DELISTED = """
+update instruments
+   set is_delisted = true, updated_at = now()
+ where slug = any(%s) and not is_delisted
+"""
+
+
 def write_instruments(cur, rows: Sequence[tuple[Any, ...]]) -> int:
     if not rows:
         return 0
     cur.executemany(UPSERT_INSTRUMENT, rows)
     return len(rows)
+
+
+def mark_delisted(cur, slugs: Sequence[str]) -> int:
+    """Flag finished series. Idempotent, and does not touch `is_active`.
+
+    The two flags are not interchangeable: `is_active = false` removes a row from the
+    public API, because it *is* the anon RLS policy (0010 proved that by 404ing the
+    history it had just imported), while `is_delisted = true` means the series is
+    complete and still served. Only the second is correct for a dead listing with data.
+    """
+    if not slugs:
+        return 0
+    cur.execute(MARK_DELISTED, (list(slugs),))
+    return cur.rowcount
 
 
 ALIAS_COLUMNS = (

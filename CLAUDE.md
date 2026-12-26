@@ -41,6 +41,12 @@ conflict, this file wins — it carries the corrections found during the P0 rese
    Provider symbols (`yahoo_symbol`, `stooq_symbol`, …) are mapping columns only, never keys.
    This is what makes swapping in a licensed provider possible without re-deriving instrument ids.
    **`slug` is immutable once assigned** — R2 object paths depend on it.
+   Amended twice for delisted listings, in order of preference: a withdrawn composite keys
+   on `share_class_figi` (0009), and a listing with **neither** FIGI keys on
+   `(ticker, MIC)` (0014, taken 26 Dec 2026 for `ASTR`). The second is genuinely weaker —
+   exchanges reassign tickers — so it is stated in `EXTRA_LISTINGS` as `slug_key`, never
+   inferred, applies only when both FIGIs are absent, and `identity_kind` makes which one
+   a row used queryable.
 5. **Every price row records its `source`.**
 6. **Never overwrite good data with empty, zero, or negative values.** Validate first; flag
    >50% day-over-day moves for review instead of writing them blind.
@@ -517,8 +523,11 @@ Update "Using" as the system grows.
   shell. Measured 26 Dec 2026: `unadjusted` **and** `splitadjusted=1` both return **934
   rows from 2020-10-06**, and it is the default fully-adjusted variant that starts
   2021-07-01. The shell is therefore present in the variant that supplies `close`, at
-  **15× the cash-trust price — a flat $150.00** — with only `adj_close` missing across
-  those 169 rows. A first version of the adapter drove its join off `split` and claimed
+  **15× the pre-split price**, with only `adj_close` missing across those 169 rows.
+  **Corrected 26 Dec 2026: it is not "a flat $150.00".** Measured on the archive, only 6
+  of the 169 closes are 150 and the range is **146.25 to 318.75** — a SPAC trading up
+  into its merger, which reads exactly like a share price and is therefore worse than a
+  flat trust would have been. A first version of the adapter drove its join off `split` and claimed
   in its docstring that this excluded the shell for free; it would have stored 169 flat
   rows of a SPAC trust as Astra Space prices, the `IRDM`/GHL mistake made again one week
   later. A served Kibot instrument needs a `HISTORY_FLOOR` entry like any other.
@@ -635,6 +644,21 @@ Update "Using" as the system grows.
   containing one, and `check_db.py` asserts the table holds none — which is the right
   number for something that would otherwise hide a real series behind a different fund
   and never fail.
+- **A flag set by a migration is set before the row exists.** `is_delisted` for `IRDM`
+  was an `update ... where slug = ...` in 0011, which worked only because that row had
+  already been loaded. Written the same way for `ASTR` it would have matched **nothing**
+  and reported it as a `0` in migration output nobody reads — the row does not exist
+  until `loaddb` creates it. It is declared in `backfill.DELISTED_SLUGS` and applied on
+  every load instead: idempotent, order-independent, and it cannot silently miss. The
+  general form: **a migration can only change data that is already there**, so anything
+  about a row the pipeline creates belongs in the pipeline.
+- **An empty override is a statement, and `if override:` discards it.** A blank
+  `yahoo_symbol` is how an imported instrument is held back from EOD and intraday
+  (`live_rows`), and `YAHOO_OVERRIDES` is how a symbol is set — but `yahoo_symbol()`
+  tested the override for truthiness, so `("ASTR", "XNAS"): ""` fell straight through to
+  the default and produced `ASTR`. EOD would then have asked Yahoo about a delisted
+  ticker nightly, forever, risking a bogus bar in a series that is finished. `is not
+  None` is the test. Anywhere empty-means-something, truthiness means it never can.
 - **Licensing:** Yahoo's and Stooq's terms forbid redistribution; serving their data through a
   public API is accepted risk per `BRIEF.md` §2. Rules 3–5 exist so a licensed provider can
   replace them without a schema or API change.
@@ -675,6 +699,7 @@ Each phase must end with a working, testable result.
 | P14 kibot fallback | ✅ done | 2026-12-26 | **Kibot added as a fallback source, archived privately and never served.** Its licence forbids redistribution at every tier, paid included, so a `KibotSource` feeding `/v1/history` is not available at any price — `pricedb.archive` writes to a **separate bucket with no Pages binding**, keyed by **symbol** because `ASTR` has no FIGI of either kind to key on. `ASTR` archived: 934/934/765 rows, 2020-10-06 → 2024-07-17, one real 1-for-15 split. **`CBSX` 404s at Kibot too**, so it has neither identity nor prices. Three handover claims corrected by measurement — see the gotchas. 402 Python + 44 edge tests. |
 | P13 delisted import | ✅ partial | 2026-12-26 | **`IRDM` imported from a Google Sheets export** — 1,749 daily rows, verified against Yahoo's monthly series on 85 month-ends **exactly to the cent**. `CsvSource` puts a hand-exported file behind the `PriceSource` boundary and **infers the date ordering rather than assuming it**, because a spreadsheet carries its exporting machine's locale. **Rule 4 gains its first exception** (0009): a withdrawn composite keys on the share class instead. `ASTR` and `CBSX` remain unaddable. **`is_active` turned out to be the anon RLS policy**, so deactivating the row 404'd the history it was imported for; `is_delisted` (0011) is the right flag. Extended to **4,331 rows from 2009-09-29** on a re-export, floored at the merger: the listing was a SPAC until then, and **every defect in the file is pre-merger**. 344 Python + 44 edge tests. |
 | P15 alias layer | ✅ done | 2026-12-26 | **A cross-listing we do not hold now resolves to the one we do.** `0013` adds `instrument_aliases` + `alias_targets` (RLS, explicit grant, `security_invoker`); `universe/aliases.py` derives **4,411 aliases across 12 venues** from `share_class_figi` at zero storage and zero EOD cost. Disclosure on all five symbol endpoints — `x-aliased-from` on `/v1/history` (gzip passthrough leaves no other channel) and `aliased_from` on the JSON ones — and aliases surface in `/v1/instruments?search=`. **An alias is consulted last and can never shadow a real listing**, guarded three ways. Two wrong US rows caught by measurement before they shipped — see the gotchas. 427 Python + 69 edge tests. |
+| P16 ASTR served | ✅ done | 2026-12-26 | **Rule 4 widened a second time so a FIGI-less delisted listing can be served** (0014): `astr-xnas` keys on `(ticker, MIC)`, stated as `slug_key` and never inferred, with `identity_kind` gaining a third value. **765 rows, 2021-07-01 → 2024-07-17**, imported from the private Kibot archive by `KibotArchiveSource`, which cannot make a request — so the two-computer licence scope is untouched. Floored at the **merger**: the 169 rows before it are Holicity, the SPAC, and CLAUDE.md's claim that they are a flat $150 was wrong (146.25–318.75). Held back from EOD and intraday by a blank `yahoo_symbol`, which needed `is not None` to work at all. `is_delisted` moved out of migrations into `DELISTED_SLUGS`, since a migration runs before the row exists. **Redistribution is still forbidden and the risk was accepted, not waived.** 447 Python + 69 edge tests. |
 
 ### Full universe loaded (19 Dec 2026)
 
@@ -770,6 +795,14 @@ progresses and a schedule firing ahead of the backfill does nothing. Verified 18
       none to key on. A delisted holding is a two-part problem — identity and prices —
       and a price source does not supply identities. See `docs/KIBOT_DESIGN.md` §6 and
       the gotcha below; the posture chosen on 26 Dec 2026 is delisted-gap-fill only.
+      **Resolved for `ASTR` the same day, on the user's instruction to serve it.** Rule 4
+      is widened a second time (0014): with neither FIGI, the slug keys on
+      `(ticker, MIC)` — `astr-xnas`. 765 rows, 2021-07-01 → 2024-07-17, imported from the
+      existing private archive by `KibotArchiveSource`, which **cannot make a request**,
+      so the licence's two-computer scope is not touched. **The redistribution clause
+      still forbids this and the user accepted that risk explicitly**; it is recorded in
+      `sources.redistribution_ok = false`, not waived. `CBSX` remains unaddable — Kibot
+      404s it, so there are no prices to import whatever is decided about identity.
       **Done the same day: `ASTR` is archived privately** (`pricedb.archive`, 934/934/765
       rows, 2020-10-06 → 2024-07-17), keyed by symbol because there is no FIGI to key on,
       in a bucket with no Pages binding because the licence forbids serving it. So the

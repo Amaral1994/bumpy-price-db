@@ -523,8 +523,11 @@ class KibotSource:
         starts at the merger", which invites the conclusion that only `unadjusted` carries
         the shell. Measured 26 Dec 2026: `unadjusted` **and** `split` both return 934 rows
         from 2020-10-06, and it is the **fully adjusted** variant that starts at the merger
-        on 2021-07-01. So the shell arrives here at 15x the cash-trust price -- a flat
-        $150.00 -- and only `adj_close` is missing across it.
+        on 2021-07-01. So the shell arrives here in the variant that supplies `close`,
+        with only `adj_close` missing across those 169 rows. It is **not** flat: measured
+        26 Dec 2026, those closes run from 146.25 to 318.75 -- a SPAC trading up into its
+        merger, at 15x because the series is split-adjusted. A flat cash trust would at
+        least look wrong; this looks like a share price, which is worse.
 
         A served instrument therefore still needs a `HISTORY_FLOOR` entry, exactly as
         `IRDM` does; storing a cash trust under the operating company's identity is the

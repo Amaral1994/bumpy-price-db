@@ -47,28 +47,39 @@ def test_not_null_columns_are_populated(uni):
 
 
 def test_slug_is_unique_and_derived_from_the_natural_key(uni):
-    """slug is '{key figi}-{mic}', where the key is normally the composite FIGI.
+    """slug is '{key}-{mic}', where the key is normally the composite FIGI.
 
-    A row whose composite OpenFIGI has withdrawn keys on its share class instead --
-    the documented rule-4 exception -- so the key is whichever of the two is present,
-    composite first. Nothing else may be keyed on a share class.
+    Two documented exceptions, in order of preference. A row whose composite OpenFIGI has
+    withdrawn keys on its **share class** (0009). A row where both have been withdrawn --
+    measured on ASTR, and the only such row -- keys on its **ticker** (0014), which is
+    weaker because exchanges reassign tickers; the slug stays immutable either way.
     """
     assert uni["slug"].is_unique
-    key = uni["composite_figi"].fillna(uni["share_class_figi"])
+    key = (
+        uni["composite_figi"]
+        .fillna(uni["share_class_figi"])
+        .fillna(uni["symbol"])
+    )
     expected = (key + "-" + uni["mic"]).str.lower()
     mismatched = uni[uni["slug"] != expected]
     assert mismatched.empty, mismatched.head(3).to_dict("records")
     assert (uni["slug"] == uni["slug"].str.lower()).all()
 
 
-def test_a_row_without_a_composite_figi_has_a_share_class_to_key_on(uni):
-    """Rule 4 as amended: every row carries an identity, even a withdrawn one.
+def test_a_row_without_a_figi_is_keyed_on_a_unique_ticker_and_venue(uni):
+    """Rule 4 as amended twice: every row carries an identity, even a withdrawn one.
 
-    A row with neither FIGI has nothing immutable behind its slug, and `slug` is an R2
-    object path, so it must never reach the seed.
+    `slug` is an R2 object path, so a row needs something unique behind it. Where neither
+    FIGI exists the key is `(symbol, mic)`, which Postgres already makes unique -- so the
+    identity is exactly as unique as the slug it produces, and no weaker. What it is not
+    is *stable*: a reassigned ticker would point a live listing at a dead series, which is
+    why the set is expected to stay tiny and is listed by `check_db.py` on every run.
     """
-    orphan = uni[uni["composite_figi"].isna() & uni["share_class_figi"].isna()]
-    assert orphan.empty, orphan.head(3).to_dict("records")
+    figiless = uni[uni["composite_figi"].isna() & uni["share_class_figi"].isna()]
+    pairs = list(zip(figiless["symbol"], figiless["mic"], strict=True))
+    assert len(set(pairs)) == len(pairs), "a FIGI-less row must key on a unique pair"
+    # Deliberately pinned: widening this is a product decision, not a refactor.
+    assert set(figiless["slug"]) == {"astr-xnas"}, sorted(figiless["slug"])
 
 
 def test_natural_key_is_unique(uni):
