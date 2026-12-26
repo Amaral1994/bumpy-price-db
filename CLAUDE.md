@@ -479,10 +479,20 @@ Update "Using" as the system grows.
   `is_active and yahoo_symbol is not null`, which is why it needed no change.
   Separately, **a delisted instrument left `is_active` makes `/v1/health` read `degraded`
   for ever**: `market_freshness` compares each active instrument against its venue's
-  newest date, and a dead series can never catch up. `0010` deactivates it. Nothing is
-  hidden — no endpoint filters on `is_active`, so `/v1/instruments` still returns the row
-  and now reports `is_active: false`, which is what lets an app say "delisted" instead of
-  showing a ten-day-old price as current.
+  newest date, and a dead series can never catch up.
+- **`is_active` is not a label — it is the anon RLS policy.** `create policy anon_read on
+  instruments for select to anon using (is_active)`, so clearing it removes the row from
+  the **public API**, not just from a report. `0010` cleared it to stop the `degraded`
+  reading above and within minutes `/v1/instruments?search=Iridium` returned nothing and
+  `/v1/history/IRDM` **404'd** — having just imported seven years of prices specifically
+  so that it would not. A `grep` for `is_active` across `api/` finds nothing, because the
+  filter is in the database, not the handler; that is exactly why it was missed. `0011`
+  reverts it and adds **`is_delisted`**, which `market_freshness` excludes and RLS
+  ignores. The distinction is real and worth keeping: `is_active = false` means *not
+  served* (the 0005 rows, dead listings with no history), `is_delisted = true` means
+  *series complete, still served*. It is also the flag the app needs — `last_date` alone
+  cannot say whether a series has ended or is merely a session behind, so without it a
+  tracker renders a final close as a current price.
 - **Paying a data provider does not buy redistribution, and cancelling is worse**
   (researched 26 Dec 2026, so it is not re-derived). Every provider checked separates
   *use* from *redistribution*, and a public unauthenticated API is the latter.
@@ -537,7 +547,7 @@ Each phase must end with a working, testable result.
 | P10 history encoding | ✅ done | 2026-12-20 | **`/v1/history` was unreadable by any HTTP client.** `content-encoding: gzip` made the runtime compress the stored gzip a *second* time (`encodeBody: "manual"` is the control). Fixing that exposed the worse bug underneath: two concatenated gzip members, of which **Chromium silently decodes only the first** — dropping the current year. History is now one member built from raw deflate fragments; `x-rows` makes a short read detectable. **All 1,646 instruments re-backfilled into the new format and verified one by one** — rows delivered to a real HTTP client equal `x-rows` for every slug. 263 Python + 44 edge tests. |
 | P11 LSE coverage | ✅ partial | 2026-12-24 | **24 London ETF lines promoted** — funds already held on Xetra whose London line carries 1.3–15.1 years more history. Identity verified two independent ways (ID_ISIN enumeration and `(ticker, XLON)`) agreeing on all 25 candidates. `currency`/`price_unit` measured per row: 14 GBP, 8 GBp, 2 USD — **no venue rule and no type rule exists**. `x-rows` decay found and fixed. 305 Python tests. **Alias layer still to build.** |
 | P12 holdings gap-fill | ✅ done | 2026-12-26 | **18 listings added from a holdings export**, and two silent resolver gaps closed in the process: `securityType: "ADR"` was refused outright (losing 7 S&P 500 / Nasdaq-100 members), and a dotted ticker resolved to nothing at OpenFIGI, so **Berkshire Hathaway was absent from an S&P 500 universe**. Identity verified two independent ways, 18/18. 61,331 rows; `x-rows` matches delivered rows on every spot-check. 325 Python tests. |
-| P13 delisted import | ✅ partial | 2026-12-26 | **`IRDM` imported from a Google Sheets export** — 1,749 daily rows, verified against Yahoo's monthly series on 85 month-ends **exactly to the cent**. `CsvSource` puts a hand-exported file behind the `PriceSource` boundary and **infers the date ordering rather than assuming it**, because a spreadsheet carries its exporting machine's locale. **Rule 4 gains its first exception** (0009): a withdrawn composite keys on the share class instead. `ASTR` and `CBSX` remain unaddable. 342 Python tests. |
+| P13 delisted import | ✅ partial | 2026-12-26 | **`IRDM` imported from a Google Sheets export** — 1,749 daily rows, verified against Yahoo's monthly series on 85 month-ends **exactly to the cent**. `CsvSource` puts a hand-exported file behind the `PriceSource` boundary and **infers the date ordering rather than assuming it**, because a spreadsheet carries its exporting machine's locale. **Rule 4 gains its first exception** (0009): a withdrawn composite keys on the share class instead. `ASTR` and `CBSX` remain unaddable. **`is_active` turned out to be the anon RLS policy**, so deactivating the row 404'd the history it was imported for; `is_delisted` (0011) is the right flag. 342 Python + 44 edge tests. |
 
 ### Full universe loaded (19 Dec 2026)
 
