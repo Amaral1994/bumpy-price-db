@@ -449,12 +449,26 @@ Update "Using" as the system grows.
   close. So a delisted holding is not a backlog item — it needs a provider that keeps
   delisted series, and none of ours does.
   **Resolved for `IRDM` on 26 Dec 2026 by importing a Google Sheets export**
-  (`GOOGLEFINANCE("NASDAQ:IRDM","all",…)`, 1,749 daily rows, 2020-01-02 → 2026-12-16).
+  (`GOOGLEFINANCE("NASDAQ:IRDM","all",…)`, 4,331 daily rows, 2009-09-29 → 2026-12-16).
   Two things made that safe rather than hopeful: Iridium **never split**, so
   split-adjusted and unadjusted closes are the same number and the adjustment basis
   cannot be wrong; and the export matched Yahoo's surviving monthly series on **85
   month-end closes, exactly to the cent**, which is an independent check on both the
   values and the scale. `ASTR` and `CBSX` stay unaddable — Google has neither.
+- **Yahoo's `firstTradeDate` is the *listing's* first trade, not the company's.** The
+  IRDM export reaches 2008-03-20, which Yahoo reports as the first trade — but that is
+  **GHL Acquisition Corp**, a SPAC, which only became Iridium on **2009-09-29**. Before
+  the merger the "price" is a cash trust, pinned between $8.80 and $9.92 for seventeen
+  months, then gapping from a $10.70 close to open at $12. Storing it under Iridium's
+  identity is the venue mistake in another dress. **The data agrees independently, and
+  that is what settles it rather than the narrative:** of 4,718 exported rows, *all* 67
+  zero-volume rows, *all* 9 rows dated on days the XNAS calendar says the market was
+  shut (Good Friday, 4 July, Thanksgiving, Christmas) and *all* 116 flat-OHLC filler
+  rows are pre-merger; the 4,331 after it have none. `HISTORY_FLOOR` cuts there — the
+  **first entry in that table whose reason is a predecessor entity rather than a scale
+  error**, which is noted beside it, because the table's framing is otherwise entirely
+  about corrupted LSE history. A reverse-merger or SPAC listing is worth this check
+  before trusting a deep series; `exchange_calendars` makes it cheap.
 - **A withdrawn composite FIGI is the one case rule 4 cannot key (26 Dec 2026).** When a
   security delists, OpenFIGI stops returning its composite altogether — not a stale row,
   an absence. For Iridium's Nasdaq line, `(IRDM, US)` and the bare ticker both answer *No
@@ -547,7 +561,7 @@ Each phase must end with a working, testable result.
 | P10 history encoding | ✅ done | 2026-12-20 | **`/v1/history` was unreadable by any HTTP client.** `content-encoding: gzip` made the runtime compress the stored gzip a *second* time (`encodeBody: "manual"` is the control). Fixing that exposed the worse bug underneath: two concatenated gzip members, of which **Chromium silently decodes only the first** — dropping the current year. History is now one member built from raw deflate fragments; `x-rows` makes a short read detectable. **All 1,646 instruments re-backfilled into the new format and verified one by one** — rows delivered to a real HTTP client equal `x-rows` for every slug. 263 Python + 44 edge tests. |
 | P11 LSE coverage | ✅ partial | 2026-12-24 | **24 London ETF lines promoted** — funds already held on Xetra whose London line carries 1.3–15.1 years more history. Identity verified two independent ways (ID_ISIN enumeration and `(ticker, XLON)`) agreeing on all 25 candidates. `currency`/`price_unit` measured per row: 14 GBP, 8 GBp, 2 USD — **no venue rule and no type rule exists**. `x-rows` decay found and fixed. 305 Python tests. **Alias layer still to build.** |
 | P12 holdings gap-fill | ✅ done | 2026-12-26 | **18 listings added from a holdings export**, and two silent resolver gaps closed in the process: `securityType: "ADR"` was refused outright (losing 7 S&P 500 / Nasdaq-100 members), and a dotted ticker resolved to nothing at OpenFIGI, so **Berkshire Hathaway was absent from an S&P 500 universe**. Identity verified two independent ways, 18/18. 61,331 rows; `x-rows` matches delivered rows on every spot-check. 325 Python tests. |
-| P13 delisted import | ✅ partial | 2026-12-26 | **`IRDM` imported from a Google Sheets export** — 1,749 daily rows, verified against Yahoo's monthly series on 85 month-ends **exactly to the cent**. `CsvSource` puts a hand-exported file behind the `PriceSource` boundary and **infers the date ordering rather than assuming it**, because a spreadsheet carries its exporting machine's locale. **Rule 4 gains its first exception** (0009): a withdrawn composite keys on the share class instead. `ASTR` and `CBSX` remain unaddable. **`is_active` turned out to be the anon RLS policy**, so deactivating the row 404'd the history it was imported for; `is_delisted` (0011) is the right flag. 342 Python + 44 edge tests. |
+| P13 delisted import | ✅ partial | 2026-12-26 | **`IRDM` imported from a Google Sheets export** — 1,749 daily rows, verified against Yahoo's monthly series on 85 month-ends **exactly to the cent**. `CsvSource` puts a hand-exported file behind the `PriceSource` boundary and **infers the date ordering rather than assuming it**, because a spreadsheet carries its exporting machine's locale. **Rule 4 gains its first exception** (0009): a withdrawn composite keys on the share class instead. `ASTR` and `CBSX` remain unaddable. **`is_active` turned out to be the anon RLS policy**, so deactivating the row 404'd the history it was imported for; `is_delisted` (0011) is the right flag. Extended to **4,331 rows from 2009-09-29** on a re-export, floored at the merger: the listing was a SPAC until then, and **every defect in the file is pre-merger**. 344 Python + 44 edge tests. |
 
 ### Full universe loaded (19 Dec 2026)
 
@@ -557,7 +571,8 @@ ETF on London, `bbg0032423s3-xlon`) was added on request — 3,683 rows from 201
 52 dividends, GBP major units. It is the first instrument added by
 `pricedb.universe.add` rather than by a rebuild, and the first genuine LSE-listed ETF.
 **1,671 since 24 Dec 2026**, when 24 more London ETF lines were promoted (below), and
-**1,690 since 26 Dec 2026**, when `IRDM` was imported from a manual CSV (below), and
+**1,690 since 26 Dec 2026**, when `IRDM` was imported from a manual CSV (4,331 rows,
+2009-09-29 → 2026-12-16, delisted), and
 **1,689** before that, when 18 listings from a user's holdings export were added
 (61,331 rows; `EUNL` on Frankfurt and `VFEM` on London by choice of venue, the rest US). Postgres hot slice **122 MB of 500 MB**, 817k `daily_prices` rows.
 `/v1/health` reports `ok` across **15 venues**. Three instruments were removed or fixed
