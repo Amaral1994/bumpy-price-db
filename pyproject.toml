@@ -14,6 +14,13 @@ pythonpath = ["src"]
 [tool.ruff]
 line-length = 100
 src = ["src", "tests"]
+# The two Kibot reference scripts are kept EXACTLY as received, because their value is
+# being the thing the provider's behaviour was actually verified against -- three of the
+# handover's claims turned out to be wrong, and the scripts are the record of what was
+# run. Reformatting them would make them a worse reference. They import nothing from
+# `pricedb` and nothing imports them. `tests/test_housekeeping.py` pins this list so the
+# exemption cannot quietly grow to cover real code.
+extend-exclude = ["astr_chart.py", "kibot_test.py"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]

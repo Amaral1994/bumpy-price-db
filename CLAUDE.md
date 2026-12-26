@@ -264,6 +264,15 @@ Update "Using" as the system grows.
   red with a different message. Found by building a throwaway venv from
   `requirements-dev.txt` alone — the only check that models CI. **Run the suite from the
   declared dependencies, not from the machine that wrote them**, after touching imports.
+- **CI lints the whole repo; linting `src/` is not the same check.** `ci.yml` runs
+  `ruff check .`, and the two Kibot reference scripts committed on 26 Dec 2026 carried
+  **13 errors** that every local run missed, because the local command named
+  `src/ tests/ scripts/`. CI had been green for six days and went red on a commit that
+  touched neither script. This is the **second** instance of the same mistake — the
+  first was running the suite from a venv that happened to have two undeclared test
+  dependencies — and the general form is: **run the check CI runs, not a check of the
+  same name.** The scripts are now exempt deliberately, and the exemption list is pinned
+  by a test, because an exemption list grows until it covers something that matters.
 - **A documented parameter that was never implemented is worse than an undocumented
   one.** `/v1/history?adjusted=true` was in `API.md` with a default and a `true` variant;
   no endpoint ever read it, and the app would have been built against it. It also could

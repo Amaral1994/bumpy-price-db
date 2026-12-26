@@ -308,3 +308,32 @@ def test_a_limited_eod_run_does_not_pay_for_a_full_load():
     assert "inputs.limit" in load.split("report-failure", 1)[0], (
         "the load step must honour the same limit as the EOD step"
     )
+
+
+def test_ruff_exempts_only_the_two_reference_scripts():
+    """CI runs `ruff check .` over the whole repo, not just `src/`.
+
+    That is how 13 lint errors shipped in the Kibot reference scripts: they were linted
+    by CI and not by the narrower command used while writing them. The scripts are
+    exempt on purpose -- they are kept verbatim as the record of what the provider's
+    behaviour was verified against -- but an exemption list is exactly the thing that
+    grows until it covers something that matters, so it is pinned here.
+    """
+    import tomllib
+    from pathlib import Path
+
+    conf = tomllib.loads(Path("pyproject.toml").read_text())
+    assert set(conf["tool"]["ruff"].get("extend-exclude", [])) == {
+        "astr_chart.py", "kibot_test.py"
+    }
+
+
+def test_ci_lints_the_whole_repository():
+    """A narrower target would let the next root-level script break CI unseen."""
+    from pathlib import Path
+
+    import yaml
+
+    wf = yaml.safe_load(Path(".github/workflows/ci.yml").read_text())
+    runs = [s.get("run", "") for job in wf["jobs"].values() for s in job["steps"]]
+    assert any(r.strip() == "ruff check ." for r in runs), runs
