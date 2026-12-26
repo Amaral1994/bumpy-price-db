@@ -21,3 +21,9 @@ __pycache__/
 
 # Backfill output written by the local ObjectStore (regenerable)
 .data/
+
+# Kibot output. kibot_test.py and astr_chart.py write price CSVs and a rendered chart
+# here. This repo is PUBLIC and Kibot forbids redistribution, so committing these would
+# be the breach the whole private-archive design exists to avoid.
+data/
+astr_chart.html

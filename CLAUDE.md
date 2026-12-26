@@ -80,6 +80,7 @@ Update "Using" as the system grows.
 | OpenFIGI | 10 jobs/req, 25 req/min, no key | 1,847 lookups (cached) | identity resolution; ~8 min for the universe |
 | Alpha Vantage | 25/day (5/min), **`outputsize=full` is premium** | — | so the free tier serves only the latest **100 daily bars**. Spot checks only — it cannot backfill anything, which the earlier "fallback" note implied it could |
 | Twelve Data | 800/day (8/min) | — | fallback / spot check only |
+| Kibot | guest: full daily history, US stocks+ETFs, no date floor; 5 parallel conns; undocumented `429` data budget | 9 requests (ASTR, CBSX) | **keeps delisted series** and serves a genuine unadjusted variant. Licence allows "a few symbols on a schedule", **not** bulk; redistribution forbidden at every tier. US only (819 of 1,690). No intraday on guest |
 
 ## Known gotchas
 
@@ -484,6 +485,65 @@ Update "Using" as the system grows.
   inserted and then failed on the unique slug. Use this only for a withdrawn composite:
   `key_figi` in `EXTRA_LISTINGS` must be stated, never inferred, because `slug` is an R2
   object path.
+- **A delisting can withdraw the share class too, and then rule 4 has nothing left.**
+  0009 was written as though the share class always survives — *"The **share class**
+  survives a delisting"* — which is what rescued Iridium. Measured 26 Dec 2026 on ASTR
+  (Astra Space): it does not always survive. `TICKER ASTR` with `exchCode US`, `micCode
+  XNAS` and `micCode XNGS` all answer *No identifier found*; an exhaustive `/v3/search`
+  returns **100 rows for "Astra Space", every one an Equity Option**, plus two EURO MTN
+  debt lines, and **not one of them carries a `shareClassFIGI`**. `"Holicity"`, the SPAC
+  predecessor, returns **0 rows**. `CBSX` is the same. So 0009's check — one FIGI or the
+  other behind every immutable slug — cannot be satisfied, and these two are unstorable
+  under the current schema **however good the price data is**. Kibot has the prices; it
+  does not have identities. Widening rule 4 a second time, to key on `(ticker, MIC)` with
+  no FIGI at all, is the only route that stores them, and it is a product decision rather
+  than a fix — see the next gotcha for what a bare ticker is actually worth.
+- **"First match wins", fourth sighting: `ASTR` resolves to five companies on five
+  continents.** After `yfinance.isin`, OpenFIGI's `micCode`, and our own `/v1/quotes`,
+  the same pattern again. Bare `TICKER ASTR` and `BASE_TICKER ASTR` + `Common Stock`
+  both return confident, well-formed rows for **ASTRA ENTERPRISE PCL** (Thailand, and it
+  is `data[0]`), **ASTRAZENECA PHARMA INDIA**, **ASTRAEA SA** (Malta), **ASTRA
+  EXPLORATION** (Canada) and **ASTRA GROUP PJSC** (Russia) — and *no* Astra Space.
+  Resolving without a MIC would have stored Bangkok prices under an Astra Space slug.
+  **The guardrail held**: `figi.resolve` requires a MIC and refuses rather than guessing,
+  which is direct evidence that "always require a MIC; never infer one" is load-bearing.
+  Note too that **mapping and search disagree about scope** — `exchCode: US` returns
+  nothing from `/v3/mapping` and 100 option rows from `/v3/search`, so an absence from
+  one endpoint is not an absence.
+- **Kibot's short variant is the *fully adjusted* one, not the split-adjusted one.**
+  `KIBOT_HANDOVER.md` reports 934 unadjusted rows against 765 adjusted for ASTR
+  *"because the unadjusted series includes the pre-merger SPAC shell while the adjusted
+  series starts at the merger"*, which reads as though only `unadjusted` carries the
+  shell. Measured 26 Dec 2026: `unadjusted` **and** `splitadjusted=1` both return **934
+  rows from 2020-10-06**, and it is the default fully-adjusted variant that starts
+  2021-07-01. The shell is therefore present in the variant that supplies `close`, at
+  **15× the cash-trust price — a flat $150.00** — with only `adj_close` missing across
+  those 169 rows. A first version of the adapter drove its join off `split` and claimed
+  in its docstring that this excluded the shell for free; it would have stored 169 flat
+  rows of a SPAC trust as Astra Space prices, the `IRDM`/GHL mistake made again one week
+  later. A served Kibot instrument needs a `HISTORY_FLOOR` entry like any other.
+  **The general form, now its third sighting:** a row count, a first date or an index is
+  evidence about a series' *shape*, never about its *content*. "`max(frame.index)` is not
+  evidence that a close exists" and "`chart` returning bars is not evidence of daily
+  bars" are the same sentence about different fields; this one was believed from prose
+  rather than checked at all. `pricedb.archive` now compares every variant against the
+  longest instead of assuming which is short.
+- **Deriving splits from the adjustment ratio invents them unless the ratio's *level* is
+  compared.** `action=adjustments` is blocked on guest, so splits come from
+  `splitadjusted / unadjusted` — which is exact, and the handover's own snippet is not,
+  twice over: it pairs the *fully* adjusted variant (folding dividends into the ratio,
+  invisible on ASTR only because Astra never paid one) and it tests `prev > 1.05 and now
+  < 1.05`, which detects reverse splits only — a forward split makes the ratio *rise*
+  (AAPL 4-for-1: 0.25 → 1.0). Fixing both and comparing point to point still reported
+  **five splits for ASTR, of which one is real.** The ratio is exactly `15.00000` on
+  every session but two a year, where it reads `14.46714` — 2021-11-26 and 2022-11-25,
+  both the half session after US Thanksgiving — and returns to 15.0 the next session.
+  That is the documented close-definition difference between variants (handover trap 4)
+  **surfacing as fake corporate actions**. Detection needs both halves: the
+  point-to-point change to locate the boundary (a median window alone dated two 2-for-1s
+  four sessions early, because four sessions out it already sees a post-split majority)
+  and medians either side to confirm a change of *level*. Disagreeing sessions are
+  counted and reported, never corrected.
 - **An imported instrument must be held back from EOD and intraday.** Both jobs take
   their instrument list from the seed intersected with what exists in R2, so the moment
   `IRDM` had history it was in scope — and the provider they would ask is the one already
@@ -524,6 +584,19 @@ Update "Using" as the system grows.
   €2,499/mo for bulk and silent on retention (silence is not permission).
   **stockanalysis.com**'s terms page 404s and Pro is 1 download/day, not bulk.
   So the subscribe-download-cancel plan fails on the licence, not the price.
+  **Kibot, added 26 Dec 2026, is the best *retention* terms found and fails the same
+  redistribution test.** Data already downloaded is *"yours to keep permanently,
+  including after a subscription lapses"* with **no delete-on-termination clause** — the
+  clause that killed Tiingo, Intrinio and Sharadar. But *"the price data itself may not
+  be sent to visitors or app users"*, with tables, series and downloadable price lists
+  excluded and charts-as-pictures allowed, which is a precise description of
+  `/v1/history`. **Paying does not lift it**: the subscription clause (bulk pulls) and
+  the redistribution clause are separate, and only the first is about volume. Two further
+  consequences worth keeping: a paid account is a **named, contractual** relationship, so
+  a breach is a different category from anonymous Yahoo scraping accepted in `BRIEF.md`
+  §2; and the licence **scope is two computers**, which ephemeral GitHub Actions runners
+  blow through, so **Kibot pulls must run locally, never in CI** — which also means they
+  cannot be scheduled the way `eod.yml` is. Full analysis in `docs/KIBOT_DESIGN.md`.
 - **Licensing:** Yahoo's and Stooq's terms forbid redistribution; serving their data through a
   public API is accepted risk per `BRIEF.md` §2. Rules 3–5 exist so a licensed provider can
   replace them without a schema or API change.
@@ -561,6 +634,7 @@ Each phase must end with a working, testable result.
 | P10 history encoding | ✅ done | 2026-12-20 | **`/v1/history` was unreadable by any HTTP client.** `content-encoding: gzip` made the runtime compress the stored gzip a *second* time (`encodeBody: "manual"` is the control). Fixing that exposed the worse bug underneath: two concatenated gzip members, of which **Chromium silently decodes only the first** — dropping the current year. History is now one member built from raw deflate fragments; `x-rows` makes a short read detectable. **All 1,646 instruments re-backfilled into the new format and verified one by one** — rows delivered to a real HTTP client equal `x-rows` for every slug. 263 Python + 44 edge tests. |
 | P11 LSE coverage | ✅ partial | 2026-12-24 | **24 London ETF lines promoted** — funds already held on Xetra whose London line carries 1.3–15.1 years more history. Identity verified two independent ways (ID_ISIN enumeration and `(ticker, XLON)`) agreeing on all 25 candidates. `currency`/`price_unit` measured per row: 14 GBP, 8 GBp, 2 USD — **no venue rule and no type rule exists**. `x-rows` decay found and fixed. 305 Python tests. **Alias layer still to build.** |
 | P12 holdings gap-fill | ✅ done | 2026-12-26 | **18 listings added from a holdings export**, and two silent resolver gaps closed in the process: `securityType: "ADR"` was refused outright (losing 7 S&P 500 / Nasdaq-100 members), and a dotted ticker resolved to nothing at OpenFIGI, so **Berkshire Hathaway was absent from an S&P 500 universe**. Identity verified two independent ways, 18/18. 61,331 rows; `x-rows` matches delivered rows on every spot-check. 325 Python tests. |
+| P14 kibot fallback | ✅ done | 2026-12-26 | **Kibot added as a fallback source, archived privately and never served.** Its licence forbids redistribution at every tier, paid included, so a `KibotSource` feeding `/v1/history` is not available at any price — `pricedb.archive` writes to a **separate bucket with no Pages binding**, keyed by **symbol** because `ASTR` has no FIGI of either kind to key on. `ASTR` archived: 934/934/765 rows, 2020-10-06 → 2024-07-17, one real 1-for-15 split. **`CBSX` 404s at Kibot too**, so it has neither identity nor prices. Three handover claims corrected by measurement — see the gotchas. 402 Python + 44 edge tests. |
 | P13 delisted import | ✅ partial | 2026-12-26 | **`IRDM` imported from a Google Sheets export** — 1,749 daily rows, verified against Yahoo's monthly series on 85 month-ends **exactly to the cent**. `CsvSource` puts a hand-exported file behind the `PriceSource` boundary and **infers the date ordering rather than assuming it**, because a spreadsheet carries its exporting machine's locale. **Rule 4 gains its first exception** (0009): a withdrawn composite keys on the share class instead. `ASTR` and `CBSX` remain unaddable. **`is_active` turned out to be the anon RLS policy**, so deactivating the row 404'd the history it was imported for; `is_delisted` (0011) is the right flag. Extended to **4,331 rows from 2009-09-29** on a re-export, floored at the merger: the listing was a SPAC until then, and **every defect in the file is pre-merger**. 344 Python + 44 edge tests. |
 
 ### Full universe loaded (19 Dec 2026)
@@ -648,6 +722,24 @@ progresses and a schedule firing ahead of the backfill does nothing. Verified 18
       licensed to use, imported the same way. A **tombstone row** is no longer blocked
       on the identity question — 0009 settled what keys a dead listing — but the user
       declined it on 26 Dec 2026, so do not build it without asking again.
+      **Amended 26 Dec 2026: the prices are now obtainable and the identity still is
+      not.** Kibot serves ASTR (765 adjusted / 934 unadjusted rows to 2024-07-17), so
+      "nothing to import" no longer holds — but measured the same day, **ASTR and CBSX
+      have no composite FIGI *and* no share-class FIGI**, so 0009's escape hatch does
+      not reach them and the sentence above about the identity question being settled
+      is **wrong for these two**. 0009 keys a dead listing on the share class; ASTR has
+      none to key on. A delisted holding is a two-part problem — identity and prices —
+      and a price source does not supply identities. See `docs/KIBOT_DESIGN.md` §6 and
+      the gotcha below; the posture chosen on 26 Dec 2026 is delisted-gap-fill only.
+      **Done the same day: `ASTR` is archived privately** (`pricedb.archive`, 934/934/765
+      rows, 2020-10-06 → 2024-07-17), keyed by symbol because there is no FIGI to key on,
+      in a bucket with no Pages binding because the licence forbids serving it. So the
+      prices are now held and the instrument is still not in the catalogue — those are
+      separate problems and only the first is solved. **`CBSX` is closed off entirely**:
+      Kibot 404s it too, so it has neither identity nor prices, and only a history export
+      the user already holds would change that. What is still open is a product decision,
+      not research: whether to widen rule 4 a second time so a FIGI-less listing can be
+      served at all. Do not build that without asking.
 
 - [ ] **Audit the index collections against the indices themselves.** `sp500+ndx100`
       produced 504 rows and **nothing ever compared that to the index**. Two separate
