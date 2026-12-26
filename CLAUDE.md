@@ -416,6 +416,25 @@ Update "Using" as the system grows.
   S&P 500 — opposite exposures under one ticker.** This is the **third** appearance of
   "first match wins" after `yfinance.isin` and OpenFIGI `micCode`, and the first inside
   our own code. An app can render a quote list and then fail to chart what it rendered.
+- **A dotted ticker never once reached the seed, and nothing noticed for three weeks.**
+  Bloomberg writes a dot in a ticker as a slash and OpenFIGI follows it, so `BRK.B` is
+  `BRK/B` and the bare query returns **nothing at all**. The LSE form of this is already
+  recorded above (`BA.` → `BA/`), but that case resolves *wrongly* — to Boeing — which is
+  loud. The US form resolves to nothing, which is silent, so the retry was written for
+  LSE only and **Berkshire Hathaway, a top-five S&P 500 constituent, was simply absent**,
+  as was Brown-Forman. `sp500+ndx100` yielded 504 rows and no check compared that against
+  the index it claims to cover. Found 26 Dec 2026 by matching a user's holdings export,
+  not by anything in the pipeline. The retry now substitutes an infix dot on any venue and
+  appends a trailing slash only for LSE, and routes through `_job` so a US pair queries by
+  `exchCode`. **A gap that fails loudly on one venue and silently on another is one bug,
+  not two** — fixing only the loud one is what happened here.
+- **Refusing `securityType: "ADR"` was discarding index constituents, not exotica.** A
+  depositary receipt is how a foreign company's equity actually trades on a US venue — in
+  USD, under its own composite FIGI — and to a holder it *is* the position. The exclusion
+  had quietly put **seven S&P 500 / Nasdaq-100 members** (ARM, SNY, PDD, ARGX, NTES, SKHY,
+  ONC) into `unresolved.csv`. Admitted to `STOCK_TYPES` on 26 Dec 2026. `Closed-End Fund`
+  and `Preference` stay excluded, deliberately. Note a rebuild will now also pick up those
+  seven, which is a widening of the universe, not a correction to an existing key.
 - **Licensing:** Yahoo's and Stooq's terms forbid redistribution; serving their data through a
   public API is accepted risk per `BRIEF.md` §2. Rules 3–5 exist so a licensed provider can
   replace them without a schema or API change.
@@ -452,6 +471,7 @@ Each phase must end with a working, testable result.
 | P9 app integration | ✅ done | 2026-12-20 | `slug` accepted as a path identifier (it was 404ing, though it is the one immutable id). Corporate actions ingested — **2,235 splits + 92,562 dividends** across 1,646 instruments — and served at `/v1/actions/{symbol}`. **Adjustment basis corrected: `close` is split-adjusted, not raw**, and `eod.restated` now catches the provider rewriting stored history. 256 Python + 35 edge tests. |
 | P10 history encoding | ✅ done | 2026-12-20 | **`/v1/history` was unreadable by any HTTP client.** `content-encoding: gzip` made the runtime compress the stored gzip a *second* time (`encodeBody: "manual"` is the control). Fixing that exposed the worse bug underneath: two concatenated gzip members, of which **Chromium silently decodes only the first** — dropping the current year. History is now one member built from raw deflate fragments; `x-rows` makes a short read detectable. **All 1,646 instruments re-backfilled into the new format and verified one by one** — rows delivered to a real HTTP client equal `x-rows` for every slug. 263 Python + 44 edge tests. |
 | P11 LSE coverage | ✅ partial | 2026-12-24 | **24 London ETF lines promoted** — funds already held on Xetra whose London line carries 1.3–15.1 years more history. Identity verified two independent ways (ID_ISIN enumeration and `(ticker, XLON)`) agreeing on all 25 candidates. `currency`/`price_unit` measured per row: 14 GBP, 8 GBp, 2 USD — **no venue rule and no type rule exists**. `x-rows` decay found and fixed. 305 Python tests. **Alias layer still to build.** |
+| P12 holdings gap-fill | ✅ done | 2026-12-26 | **18 listings added from a holdings export**, and two silent resolver gaps closed in the process: `securityType: "ADR"` was refused outright (losing 7 S&P 500 / Nasdaq-100 members), and a dotted ticker resolved to nothing at OpenFIGI, so **Berkshire Hathaway was absent from an S&P 500 universe**. Identity verified two independent ways, 18/18. 61,331 rows; `x-rows` matches delivered rows on every spot-check. 325 Python tests. |
 
 ### Full universe loaded (19 Dec 2026)
 
@@ -460,7 +480,9 @@ Backfill complete: **1,646 of 1,646 instruments, 9.77M rows, 610 MB in R2** (6% 
 ETF on London, `bbg0032423s3-xlon`) was added on request — 3,683 rows from 2012-05-22,
 52 dividends, GBP major units. It is the first instrument added by
 `pricedb.universe.add` rather than by a rebuild, and the first genuine LSE-listed ETF.
-**1,671 since 24 Dec 2026**, when 24 more London ETF lines were promoted (below). Postgres hot slice **122 MB of 500 MB**, 817k `daily_prices` rows.
+**1,671 since 24 Dec 2026**, when 24 more London ETF lines were promoted (below), and
+**1,689 since 26 Dec 2026**, when 18 listings from a user's holdings export were added
+(61,331 rows; `EUNL` on Frankfurt and `VFEM` on London by choice of venue, the rest US). Postgres hot slice **122 MB of 500 MB**, 817k `daily_prices` rows.
 `/v1/health` reports `ok` across **15 venues**. Three instruments were removed or fixed
 along the way — see the `YFTzMissingError` gotcha.
 
@@ -521,6 +543,16 @@ progresses and a schedule firing ahead of the backfill does nothing. Verified 18
 50 instruments processed, 1,598 skipped. `--all` overrides.
 
 ### Open items
+
+- [ ] **Audit the index collections against the indices themselves.** `sp500+ndx100`
+      produced 504 rows and **nothing ever compared that to the index**. Two separate
+      causes of loss were found on 26 Dec 2026 only because a user's holdings export
+      happened to name a missing one: every dotted ticker (Berkshire, Brown-Forman) and
+      every ADR (7 names). Both are fixed, but the *absence of the check* is the finding —
+      a third cause would be just as invisible. The check is cheap: re-fetch each
+      constituent list and diff against `seed/universe.csv` + `seed/unresolved.csv`, with
+      every miss carrying a reason. Until then the universe's coverage claim is unverified.
+      Note a full rebuild now admits the 7 ADRs, so the next rebuild changes the row count.
 
 - [ ] **Build the alias layer (decided 24 Dec 2026).** Chosen over both the status quo and
       a fund-centric rewrite: keep listing-centric storage, and map `(ticker, MIC)` of a
