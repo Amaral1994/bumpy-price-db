@@ -26,6 +26,14 @@ from . import figi, sources
 from .build import SEED, make_record
 
 
+def _opt(value: object) -> str | None:
+    """A missing EXTRA_LISTINGS key arrives as NaN once the list becomes a frame."""
+    if value is None or (isinstance(value, float) and pd.isna(value)):
+        return None
+    text = str(value).strip()
+    return text or None
+
+
 def pending(ticker: str | None = None, mic: str | None = None) -> pd.DataFrame:
     """EXTRA_LISTINGS rows, optionally narrowed to one (ticker, mic)."""
     ex = sources.extra_listings()
@@ -48,10 +56,31 @@ def add(ticker: str | None, mic: str | None, *, apply: bool) -> int:
     # clash here becomes a UniqueViolation at load time (CLAUDE.md). Catch it now.
     have_pair = {(r.symbol.upper(), r.mic.upper()) for r in uni.itertuples(index=False)}
 
-    pairs = [(r.ticker, r.mic) for r in cand.itertuples(index=False)]
+    # A row may declare its own identity instead of being resolved. That is only for a
+    # listing whose composite FIGI OpenFIGI has withdrawn -- a delisted line -- where
+    # resolution cannot succeed by construction and the slug keys on the share class
+    # instead (see EXTRA_LISTINGS). Resolving it anyway would spend a call to be told
+    # "no identifier found" and then refuse the row.
+    declared = {
+        (r.ticker, r.mic): {
+            "composite_figi": _opt(getattr(r, "composite_figi", None)),
+            "share_class_figi": _opt(getattr(r, "share_class_figi", None)),
+            "figi": _opt(getattr(r, "figi", None)),
+            "security_type": _opt(getattr(r, "security_type", None)),
+            "key_figi": _opt(getattr(r, "key_figi", None)),
+        }
+        for r in cand.itertuples(index=False)
+        if _opt(getattr(r, "key_figi", None))
+    }
+    pairs = [(r.ticker, r.mic) for r in cand.itertuples(index=False)
+             if (r.ticker, r.mic) not in declared]
     names = {(r.ticker, r.mic): r["name"] if isinstance(r, dict) else r.name
              for r in cand.itertuples(index=False)}
-    ident = figi.resolve(pairs, names=names)
+    ident = figi.resolve(pairs, names=names) if pairs else {}
+    for pair, info in declared.items():
+        print(f"  declared identity for {pair[0]}.{pair[1]}: slug keys on "
+              f"{info['key_figi']} (composite withdrawn)")
+    ident.update(declared)
 
     added, skipped = [], []
     for row in cand.itertuples(index=False):

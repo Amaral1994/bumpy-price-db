@@ -28,6 +28,7 @@ from .history import NATIVE, VariantSummary, key_manifest, write_manifest, write
 from .models import DailyBar
 from .normalise import is_fatal, normalise_bar, validate_series
 from .sources.base import SourceError, TemporarySourceError
+from .sources.csvfile import CsvSource
 from .sources.frankfurter import FrankfurterFx
 from .sources.yahoo import YahooSource
 from .storage import make_store
@@ -152,11 +153,19 @@ def apply_floor(slug: str, bars: list[DailyBar]) -> tuple[list[DailyBar], int]:
     kept = [b for b in bars if b.trade_date >= floor]
     return kept, len(bars) - len(kept)
 
+def _symbol(source: object, row: dict[str, str]) -> str:
+    return row[getattr(source, "symbol_column", "yahoo_symbol")]
+
+
 def backfill_one(
     row: dict[str, str], source: YahooSource, table: RateTable, store: ObjectStore,
     *, boundary: int,
 ) -> ItemResult:
-    slug, symbol = row["slug"], row["yahoo_symbol"]
+    # Which seed column names this instrument at this source. Yahoo has its own symbol
+    # mapping (rule 4: mapping columns only); a CSV import is keyed by the canonical
+    # ticker, because that is what the exported file is named after.
+    slug = row["slug"]
+    symbol = row[getattr(source, "symbol_column", "yahoo_symbol")]
     res = ItemResult(slug=slug, symbol=symbol, status="failed")
 
     bars = source.get_daily_history(symbol)
@@ -273,7 +282,7 @@ def completed_slugs(store: ObjectStore) -> set[str]:
 
 def run(
     *, limit: int | None, store_root: str, resume: bool, slugs: set[str] | None,
-    pace: float, boundary: int | None = None,
+    pace: float, boundary: int | None = None, csv_dir: str | None = None,
 ) -> list[ItemResult]:
     rows = load_universe(limit=limit, slugs=slugs)
     # Checked against the whole universe, not the filtered rows: a --slug run must still
@@ -298,21 +307,28 @@ def run(
     table = build_rate_table({r["currency"].upper() for r in rows})
     print(f"  rate table covers {sorted(table.currencies)}")
 
-    source = YahooSource()
+    # A CSV import is the same pipeline with a different adapter (rule 3): the series
+    # is still normalised, validated, FX-converted and written to R2 identically, and
+    # every row still records where it came from (rule 5).
+    source = CsvSource(csv_dir) if csv_dir else YahooSource()
+    if csv_dir:
+        print(f"source: manual CSV import from {csv_dir}")
     results: list[ItemResult] = []
     started = time.time()
 
     for i, row in enumerate(rows, 1):
         slug = row["slug"]
         if resume and slug in done:
-            results.append(ItemResult(slug=slug, symbol=row["yahoo_symbol"], status="skipped"))
+            results.append(
+                ItemResult(slug=slug, symbol=_symbol(source, row), status="skipped")
+            )
             continue
         try:
             res = backfill_one(row, source, table, store, boundary=boundary)
         except TemporarySourceError as exc:
-            res = ItemResult(slug, row["yahoo_symbol"], "failed", error=f"temporary: {exc}")
+            res = ItemResult(slug, _symbol(source, row), "failed", error=f"temporary: {exc}")
         except (SourceError, Exception) as exc:   # rule 12: never abort the run
-            res = ItemResult(slug, row["yahoo_symbol"], "failed",
+            res = ItemResult(slug, _symbol(source, row), "failed",
                              error=f"{type(exc).__name__}: {exc}")
 
         results.append(res)
@@ -364,10 +380,13 @@ def main() -> None:
     ap.add_argument("--no-resume", dest="resume", action="store_false",
                     help="re-fetch instruments already marked ok")
     ap.add_argument("--pace", type=float, default=0.0, help="seconds between instruments")
+    ap.add_argument("--csv-dir",
+                    help="import from {dir}/{symbol}.csv instead of fetching from Yahoo")
     args = ap.parse_args()
 
     results = run(limit=args.limit, store_root=args.store, resume=args.resume,
-                  slugs=set(args.slug) if args.slug else None, pace=args.pace)
+                  slugs=set(args.slug) if args.slug else None, pace=args.pace,
+                  csv_dir=args.csv_dir)
     if not results:
         return
 

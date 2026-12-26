@@ -134,9 +134,16 @@ def write_fx(cur, rows: Sequence[tuple[Any, ...]]) -> int:
 
 # --- instruments -------------------------------------------------------------------
 #
-# Conflict is resolved on (composite_figi, mic) -- the natural key of rule 4 -- and `slug`
-# is deliberately absent from the UPDATE list. Slugs are R2 object paths, so a re-seed
-# that changed one would orphan every history file written under the old name.
+# Conflict is resolved on `slug`, not on (composite_figi, mic). They are one-to-one for
+# every instrument that has a composite, and slug is immutable (rule 4), so this is the
+# same upsert for those rows -- but a delisted listing whose composite OpenFIGI has
+# withdrawn has composite_figi NULL, and `on conflict (composite_figi, mic)` can never
+# match a null. It would insert, then fail on the unique slug. Conflicting on slug also
+# makes a changed identity fail loudly rather than silently rewriting a row, which
+# matches the documented process: correcting an identity means a delete (see 0008).
+#
+# `slug` is deliberately absent from the UPDATE list. Slugs are R2 object paths, so a
+# re-seed that changed one would orphan every history file written under the old name.
 
 INSTRUMENT_COLUMNS = (
     "slug", "composite_figi", "mic", "figi", "share_class_figi", "mic_segment", "isin",
@@ -147,7 +154,7 @@ INSTRUMENT_COLUMNS = (
 UPSERT_INSTRUMENT = f"""
 insert into instruments ({", ".join(INSTRUMENT_COLUMNS)})
 values ({", ".join(["%s"] * len(INSTRUMENT_COLUMNS))})
-on conflict (composite_figi, mic) do update set
+on conflict (slug) do update set
     figi             = coalesce(excluded.figi,             instruments.figi),
     share_class_figi = coalesce(excluded.share_class_figi, instruments.share_class_figi),
     mic_segment      = coalesce(excluded.mic_segment,      instruments.mic_segment),

@@ -27,7 +27,7 @@ def test_instrument_upsert_never_rewrites_the_slug():
 
 
 def test_instrument_upsert_keys_on_the_natural_key():
-    assert "on conflict (composite_figi, mic)" in db.UPSERT_INSTRUMENT
+    assert "on conflict (slug)" in db.UPSERT_INSTRUMENT
 
 
 def test_instrument_rows_turn_blank_csv_fields_into_null():

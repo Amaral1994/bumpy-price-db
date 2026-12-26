@@ -636,6 +636,30 @@ EXTRA_LISTINGS: list[dict[str, str]] = [
         "price_unit": "major",
         "source_list": "manual",
     },
+    # --- delisted, keyed on the share class (26 Dec 2026) -------------------------
+    # Iridium's Nasdaq composite FIGI has been WITHDRAWN: OpenFIGI answers "No
+    # identifier found" for (IRDM, US) and for the bare ticker, and an exhaustive
+    # /v3/search returns only the two Milan lines (exchCodes IM and IF, composite
+    # BBG01TNY4GR6) plus Iridium debt. So rule 4's (compositeFIGI, MIC) cannot be
+    # formed, and keying on the Milan composite would store Nasdaq USD prices under a
+    # Milan identity -- the IHG.L mistake made deliberately.
+    #
+    # The share class BBG001T21JT7 survives the delisting and is what the slug keys
+    # on. `key_figi` says so explicitly rather than letting anything infer it.
+    # Prices come from a manual CSV export (sources.CsvSource), because Yahoo
+    # silently downgraded this symbol to MONTHLY bars; see CLAUDE.md.
+    {
+        "ticker": "IRDM",
+        "mic": "XNAS",
+        "name": "Iridium Communications Inc",
+        "isin": "US46269C1027",
+        "currency": "USD",
+        "price_unit": "major",
+        "source_list": "holdings_request",
+        "key_figi": "BBG001T21JT7",
+        "share_class_figi": "BBG001T21JT7",
+        "security_type": "Common Stock",
+    },
 ]
 
 

@@ -19,6 +19,10 @@ on:
         description: "Re-fetch instruments already done"
         type: boolean
         default: false
+      csv_dir:
+        description: "Import from {dir}/{symbol}.csv instead of fetching (e.g. manual-history-search)"
+        type: string
+        default: ""
 
 concurrency:
   group: backfill
@@ -55,11 +59,16 @@ jobs:
           # happens before the shell sees the line, so a crafted input would run as code
           # in a step that holds every R2 secret.
           SLUGS: ${{ inputs.slug }}
+          # A directory inside the checkout, so it is reviewable in the repo rather than
+          # fetched at run time. Quoted on use: unlike SLUGS it is one value, so there is
+          # no reason to let the shell split it into further arguments.
+          CSV_DIR: ${{ inputs.csv_dir }}
         run: |
           slugs=""
           for s in $SLUGS; do slugs="$slugs --slug $s"; done
           # shellcheck disable=SC2086
           python -m pricedb.backfill \
             --store r2 $slugs \
+            ${CSV_DIR:+--csv-dir "$CSV_DIR"} \
             --limit ${{ inputs.limit }} \
             ${{ inputs.no_resume && '--no-resume' || '' }}

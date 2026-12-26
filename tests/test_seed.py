@@ -23,7 +23,7 @@ REQUIRED = [
     "symbol", "name", "type", "country", "currency", "price_unit", "timezone",
     "calendar", "yahoo_symbol", "stooq_symbol", "source_list",
 ]
-NOT_NULL = ["slug", "composite_figi", "mic", "symbol", "name", "type", "currency",
+NOT_NULL = ["slug", "mic", "symbol", "name", "type", "currency",
             "price_unit", "timezone"]
 
 
@@ -47,19 +47,43 @@ def test_not_null_columns_are_populated(uni):
 
 
 def test_slug_is_unique_and_derived_from_the_natural_key(uni):
+    """slug is '{key figi}-{mic}', where the key is normally the composite FIGI.
+
+    A row whose composite OpenFIGI has withdrawn keys on its share class instead --
+    the documented rule-4 exception -- so the key is whichever of the two is present,
+    composite first. Nothing else may be keyed on a share class.
+    """
     assert uni["slug"].is_unique
-    expected = (uni["composite_figi"] + "-" + uni["mic"]).str.lower()
+    key = uni["composite_figi"].fillna(uni["share_class_figi"])
+    expected = (key + "-" + uni["mic"]).str.lower()
     mismatched = uni[uni["slug"] != expected]
     assert mismatched.empty, mismatched.head(3).to_dict("records")
     assert (uni["slug"] == uni["slug"].str.lower()).all()
 
 
+def test_a_row_without_a_composite_figi_has_a_share_class_to_key_on(uni):
+    """Rule 4 as amended: every row carries an identity, even a withdrawn one.
+
+    A row with neither FIGI has nothing immutable behind its slug, and `slug` is an R2
+    object path, so it must never reach the seed.
+    """
+    orphan = uni[uni["composite_figi"].isna() & uni["share_class_figi"].isna()]
+    assert orphan.empty, orphan.head(3).to_dict("records")
+
+
 def test_natural_key_is_unique(uni):
-    assert not uni.duplicated(subset=["composite_figi", "mic"]).any()
+    present = uni[uni["composite_figi"].notna()]
+    assert not present.duplicated(subset=["composite_figi", "mic"]).any()
 
 
 def test_composite_figi_is_structurally_valid(uni):
-    bad = [f for f in uni["composite_figi"] if not figi_valid(f)]
+    bad = [f for f in uni["composite_figi"].dropna() if not figi_valid(f)]
+    assert not bad, bad[:5]
+
+
+def test_every_share_class_figi_present_is_structurally_valid(uni):
+    """It carries a slug for the withdrawn-composite rows, so it cannot be junk."""
+    bad = [f for f in uni["share_class_figi"].dropna() if not figi_valid(f)]
     assert not bad, bad[:5]
 
 
@@ -76,7 +100,8 @@ def test_shared_isins_are_distinct_currency_lines(uni):
     present = uni[uni["isin"].notna()]
     dupes = present[present.duplicated(subset=["isin", "mic"], keep=False)]
     for (isin, mic), grp in dupes.groupby(["isin", "mic"]):
-        assert grp["composite_figi"].is_unique, f"{isin}/{mic} repeats a FIGI"
+        key = grp["composite_figi"].fillna(grp["share_class_figi"])
+        assert key.is_unique, f"{isin}/{mic} repeats a FIGI"
         assert grp["currency"].is_unique, f"{isin}/{mic} has two lines in one currency"
 
 

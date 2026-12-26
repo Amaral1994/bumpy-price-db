@@ -143,6 +143,32 @@ def main() -> int:
                     return 1
                 print(f"PASS  all {views} view(s) run with the caller's privileges")
 
+                # Rule 4 as amended by 0009: a slug is an R2 object path, so every
+                # instrument must have something immutable behind it. A row keyed on a
+                # share class is the delisted exception; a row with neither FIGI has no
+                # identity at all and must never exist.
+                cur.execute(
+                    "select slug from instruments "
+                    "where composite_figi is null and share_class_figi is null "
+                    "order by 1"
+                )
+                orphans = [r[0] for r in cur.fetchall()]
+                if orphans:
+                    print(
+                        "FAIL  instrument(s) with no FIGI behind an immutable slug: "
+                        f"{', '.join(orphans)}",
+                        file=sys.stderr,
+                    )
+                    return 1
+                cur.execute(
+                    "select count(*) from instruments where identity_kind = 'share_class'"
+                )
+                (share_class,) = cur.fetchone()
+                print(
+                    f"PASS  every instrument has an identity "
+                    f"({share_class} keyed on a share class after a withdrawn composite)"
+                )
+
                 # Supabase free is 500 MB; CLAUDE.md estimates ~200 MB at full universe.
                 # Printing it each run is how that estimate gets checked against reality.
                 cur.execute("select pg_size_pretty(pg_database_size(current_database()))")

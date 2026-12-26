@@ -132,9 +132,16 @@ def make_record(
     """
     cfigi, stype = info.get("composite_figi"), info.get("security_type")
     itype = figi.classify(stype)
-    if not cfigi or not itype:
+
+    # Normally the slug is keyed on the composite FIGI (rule 4). `key_figi` is the
+    # documented exception for a listing whose composite OpenFIGI has **withdrawn**:
+    # a delisted line still has a share class, and that is what the slug keys on
+    # instead. It is never inferred -- a caller has to state it, because `slug` is an
+    # R2 object path and cannot be changed once anything is written under it.
+    key = info.get("key_figi") or cfigi
+    if not key or not itype:
         reason = info.get("rejected") or (
-            "no_figi" if not cfigi else f"type_not_wanted:{stype}"
+            "no_figi" if not key else f"type_not_wanted:{stype}"
         )
         return None, {"ticker": ticker, "mic": mic, "source_list": source_list,
                       "composite_figi": cfigi, "security_type": stype, "reason": reason}
@@ -151,7 +158,7 @@ def make_record(
         isin_v = None
 
     rec = {
-        "slug": f"{cfigi}-{mic}".lower(),
+        "slug": f"{key}-{mic}".lower(),
         "composite_figi": cfigi,
         "mic": mic,
         "figi": info.get("figi"),
