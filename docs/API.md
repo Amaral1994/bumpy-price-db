@@ -55,7 +55,9 @@ Search the universe.
       "currency": "USD",
       "country": "US",
       "first_date": "1980-12-12",
-      "last_date": "2026-12-18"
+      "last_date": "2026-12-18",
+      "is_active": true,
+      "is_delisted": false
     }
   ],
   "next_cursor": null
@@ -65,6 +67,17 @@ Search the universe.
 `slug` is the stable identifier — immutable, derived from `(compositeFIGI, MIC)`. Prefer
 it over `symbol` for anything you persist. Symbols are reassigned by exchanges; slugs
 are not.
+
+**`is_delisted` means the series is complete, not missing.** The instrument stopped
+trading, so `last_date` is final and will never advance — render it as a closed position
+rather than showing that close as a current price. History, quotes and actions all keep
+working for it; `last_date` on its own cannot tell you whether a series has ended or is
+merely a session behind, so use this flag.
+
+For a delisted listing whose composite FIGI the issuer's numbering agency has since
+withdrawn, `slug` is keyed on the **share class** FIGI instead. It is still immutable and
+still unique; it simply is not derivable from `(compositeFIGI, MIC)`. Treat `slug` as
+opaque — which is the advice above anyway.
 
 ### `GET /v1/quotes`
 

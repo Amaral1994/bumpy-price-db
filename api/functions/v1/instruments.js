@@ -11,7 +11,10 @@ import { select } from "../../lib/supabase.js";
 const ALLOWED = ["search", "exchange", "type", "limit", "cursor"];
 
 const FIELDS =
-  "id,slug,symbol,name,type,mic,currency,country,first_date,last_date,is_active";
+  "id,slug,symbol,name,type,mic,currency,country,first_date,last_date,is_active," +
+  // A delisted instrument is still served -- its series is complete, not missing -- so
+  // the app needs to be told, or it renders the last close as a current price.
+  "is_delisted";
 
 export async function onRequestOptions() {
   return new Response(null, { status: 204, headers: CORS });
@@ -85,5 +88,6 @@ function present(row) {
     first_date: row.first_date,
     last_date: row.last_date,
     is_active: row.is_active,
+    is_delisted: row.is_delisted,
   };
 }
