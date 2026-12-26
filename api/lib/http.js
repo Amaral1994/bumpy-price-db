@@ -6,7 +6,8 @@ export const CORS = {
   "access-control-allow-methods": "GET, OPTIONS",
   "access-control-allow-headers": "if-none-match, accept-encoding",
   "access-control-expose-headers":
-    "x-first-date, x-last-date, x-rows, x-currency, x-variant, x-source, x-cache, etag",
+    "x-first-date, x-last-date, x-rows, x-currency, x-variant, x-source, x-cache, etag, " +
+    "x-aliased-from",
 };
 
 // Edge TTLs, in seconds. These are the table in docs/API.md; keep them in step.

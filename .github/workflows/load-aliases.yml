@@ -1,0 +1,49 @@
+name: Load aliases
+
+# Writes `seed/aliases.csv` into `instrument_aliases`, which lets a cross-listing we do
+# not hold resolve to the one we do (`CSPX` -> `SXR8.XETR`).
+#
+# Needs no provider and no R2: the file is generated separately and committed, because
+# deriving it costs ~7 minutes of OpenFIGI calls and changes only when the universe does.
+# Regenerate with `python -m pricedb.universe.aliases` and commit the result.
+#
+# `instruments` must be loaded first -- an alias is a foreign key onto it, and a target
+# that is not there is skipped and reported rather than inserted.
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Check the file and print the venue breakdown, write nothing"
+        type: boolean
+        default: true
+
+concurrency:
+  group: load-aliases
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  load:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: Load
+        env:
+          PYTHONPATH: src
+          PYTHONUNBUFFERED: "1"
+          GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          python -m pricedb.loadaliases \
+            ${{ inputs.dry_run && '--dry-run' || '' }}

@@ -243,7 +243,7 @@ def test_long_jobs_log_live_rather_than_at_exit():
 
     import yaml
 
-    for name in ("eod", "backfill", "load-db", "intraday", "housekeeping"):
+    for name in ("eod", "backfill", "load-db", "load-aliases", "intraday", "housekeeping"):
         wf = yaml.safe_load(Path(f".github/workflows/{name}.yml").read_text())
         steps = [
             s for job in wf["jobs"].values() for s in job["steps"]

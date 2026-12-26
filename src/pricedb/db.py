@@ -226,6 +226,68 @@ def write_instruments(cur, rows: Sequence[tuple[Any, ...]]) -> int:
     return len(rows)
 
 
+ALIAS_COLUMNS = (
+    "symbol", "mic", "instrument_id", "share_class_figi", "candidate_figi", "source",
+)
+
+UPSERT_ALIAS = f"""
+insert into instrument_aliases ({", ".join(ALIAS_COLUMNS)})
+values ({", ".join(["%s"] * len(ALIAS_COLUMNS))})
+on conflict (symbol, mic) do update set
+    instrument_id    = excluded.instrument_id,
+    share_class_figi = excluded.share_class_figi,
+    candidate_figi   = excluded.candidate_figi,
+    source           = excluded.source
+"""
+
+#: Aliases are replaced wholesale per source, not merged. The generated file IS the
+#: desired state: a cross-listing OpenFIGI stops reporting, or one whose venue has since
+#: become a real listing we hold, must stop resolving -- and a merge would leave it
+#: pointing somewhere forever. The same shape as `replace_flags`, and safe for the same
+#: reason: a few hundred rows inside one transaction. Keyed on `source` so a hand-added
+#: alias would survive a regenerated OpenFIGI set.
+CLEAR_ALIASES = "delete from instrument_aliases where source = %s"
+
+
+def alias_rows(
+    seed_rows: Iterable[dict[str, str]], ids: dict[str, int]
+) -> tuple[list[tuple[Any, ...]], list[str]]:
+    """Alias CSV rows to tuples, resolving `target_slug` to an instrument id.
+
+    An alias whose target is not in `instruments` is **dropped, not inserted as null**:
+    the foreign key would reject it anyway, and the usual cause is benign -- `loaddb`
+    populates the catalogue, so a target whose prices have not been loaded yet simply is
+    not there. The dropped slugs come back with the rows so the caller can say how many
+    and which, rather than the count silently not adding up.
+    """
+    out, skipped = [], []
+    for row in seed_rows:
+        instrument_id = ids.get(row["target_slug"])
+        if instrument_id is None:
+            skipped.append(row["target_slug"])
+            continue
+        out.append((
+            row["symbol"].upper(),
+            row["mic"],
+            instrument_id,
+            row["share_class_figi"].upper(),
+            row["candidate_figi"].upper(),
+            row.get("source") or "openfigi",
+        ))
+    return out, skipped
+
+
+def replace_aliases(
+    cur, rows: Sequence[tuple[Any, ...]], *, source: str = "openfigi"
+) -> int:
+    """Clear this source's aliases and insert the given set. One transaction."""
+    cur.execute(CLEAR_ALIASES, (source,))
+    if not rows:
+        return 0
+    cur.executemany(UPSERT_ALIAS, rows)
+    return len(rows)
+
+
 def instrument_ids(cur) -> dict[str, int]:
     cur.execute("select slug, id from instruments")
     return dict(cur.fetchall())

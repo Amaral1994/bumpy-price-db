@@ -143,6 +143,27 @@ def main() -> int:
                     return 1
                 print(f"PASS  all {views} view(s) run with the caller's privileges")
 
+                # An alias must never shadow a real (symbol, mic). The real listing has
+                # prices of its own and the alias would hide them, pointing a chart at a
+                # different fund. The generator refuses to emit such a row and the edge
+                # tries aliases last, so this is the third independent guard -- the one
+                # that catches a row inserted by hand or left behind by an older run.
+                cur.execute(
+                    "select a.symbol, a.mic from instrument_aliases a "
+                    "join instruments i on i.symbol = a.symbol and i.mic = a.mic "
+                    "order by 1, 2"
+                )
+                shadows = [f"{s}.{m.strip()}" for s, m in cur.fetchall()]
+                if shadows:
+                    print(
+                        "FAIL  alias(es) shadowing a real listing: "
+                        f"{', '.join(shadows)}",
+                        file=sys.stderr,
+                    )
+                    return 1
+                cur.execute("select count(*) from instrument_aliases")
+                print(f"PASS  {cur.fetchone()[0]} alias(es), none shadowing a real listing")
+
                 # Rule 4 as amended by 0009: a slug is an R2 object path, so every
                 # instrument must have something immutable behind it. A row keyed on a
                 # share class is the delisted exception; a row with neither FIGI has no

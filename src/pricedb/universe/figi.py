@@ -300,6 +300,10 @@ def classify(security_type: str | None) -> str | None:
 
 
 ISIN_CACHE = Path(".cache/figi.isin.json")
+#: Share-class enumeration. A separate cache from the ISIN one because the id type, and
+#: therefore the result set, is different: `ID_ISIN` names one security, the share-class
+#: FIGI names the whole class.
+SHARE_CLASS_CACHE = Path(".cache/figi.shareclass.json")
 
 
 def _load_isin_cache() -> dict:
@@ -308,34 +312,34 @@ def _load_isin_cache() -> dict:
     return {}
 
 
-def listings_for_isin(
-    isins: list[str], *, progress: bool = True,
+def _enumerate(
+    id_type: str, values: list[str], cache_path: Path, *, progress: bool, label: str,
 ) -> dict[str, list[dict]]:
-    """Every listing OpenFIGI knows for each ISIN, unfiltered. Cached across runs.
+    """Enumerate listings for a batch of identifiers, cached across runs.
 
-    `idType: ID_ISIN` enumerates a share class across *all* venues — 193 rows for
-    Vanguard FTSE All-World, one per line and per currency variant. That is the only free
-    route from a fund we hold to its cross-listings elsewhere, which is what the alias
-    layer is built from.
+    Shared by the ISIN and share-class routes: the batching, the 429 handling and the
+    cache-on-every-chunk behaviour are identical, and only the id type differs. Written
+    once so a fix to the retry policy cannot land on one route and miss the other.
 
-    Returns the raw rows. Filtering to a venue is the caller's job: `micCode` does not
-    constrain results (see `pick`), so the only reliable venue test is `exchCode`.
+    **A failed identifier is left absent from the cache, never cached as `[]`.** On a later
+    read an empty list is indistinguishable from "this identifier genuinely has no
+    listings", so caching the failure would make a transient error permanent.
     """
-    cache = _load_isin_cache()
-    todo = [i for i in isins if i and i not in cache]
+    cache = json.loads(cache_path.read_text()) if cache_path.exists() else {}
+    todo = [v for v in values if v and v not in cache]
     size = _batch_size()
     headers = {"Content-Type": "application/json", "User-Agent": UA}
     if key := os.environ.get("OPENFIGI_API_KEY"):
         headers["X-OPENFIGI-APIKEY"] = key
 
     if progress and todo:
-        print(f"  OpenFIGI ISIN: {len(todo)} to enumerate, "
-              f"{len(isins) - len(todo)} cached "
+        print(f"  OpenFIGI {label}: {len(todo)} to enumerate, "
+              f"{len(values) - len(todo)} cached "
               f"(~{len(todo) / size * _interval() / 60:.1f} min)", flush=True)
 
     for i in range(0, len(todo), size):
         chunk = todo[i : i + size]
-        jobs = [{"idType": "ID_ISIN", "idValue": v} for v in chunk]
+        jobs = [{"idType": id_type, "idValue": v} for v in chunk]
         for attempt in range(4):
             try:
                 r = requests.post(ENDPOINT, json=jobs, headers=headers, timeout=60)
@@ -348,17 +352,52 @@ def listings_for_isin(
                 break
             except requests.RequestException:
                 if attempt == 3:
-                    # An empty list is indistinguishable from "no listings" on a later
-                    # read, so leave a failed ISIN *absent* and let the next run retry.
-                    pass
+                    pass          # leave it absent; the next run retries
                 else:
                     time.sleep(4 * (attempt + 1))
         if progress and (i // size) % 10 == 0:
             print(f"    {min(i + size, len(todo))}/{len(todo)}", flush=True)
-        ISIN_CACHE.parent.mkdir(exist_ok=True)
-        ISIN_CACHE.write_text(json.dumps(cache, indent=0, sort_keys=True))
+        cache_path.parent.mkdir(exist_ok=True)
+        cache_path.write_text(json.dumps(cache, indent=0, sort_keys=True))
         time.sleep(_interval())
 
-    ISIN_CACHE.parent.mkdir(exist_ok=True)
-    ISIN_CACHE.write_text(json.dumps(cache, indent=0, sort_keys=True))
-    return {v: cache.get(v, []) for v in isins}
+    cache_path.parent.mkdir(exist_ok=True)
+    cache_path.write_text(json.dumps(cache, indent=0, sort_keys=True))
+    return {v: cache[v] for v in values if v in cache}
+
+
+def listings_for_isin(
+    isins: list[str], *, progress: bool = True,
+) -> dict[str, list[dict]]:
+    """Every listing OpenFIGI knows for each ISIN, unfiltered. Cached across runs.
+
+    `idType: ID_ISIN` enumerates a share class across *all* venues -- 193 rows for
+    Vanguard FTSE All-World, one per line and per currency variant.
+
+    Returns the raw rows. Filtering to a venue is the caller's job: `micCode` does not
+    constrain results (see `pick`), so the only reliable venue test is `exchCode`.
+    """
+    return _enumerate("ID_ISIN", isins, ISIN_CACHE, progress=progress, label="ISIN")
+
+
+def listings_for_share_classes(
+    share_class_figis: list[str], *, progress: bool = True,
+) -> dict[str, list[dict]]:
+    """Every listing OpenFIGI knows for each share-class FIGI. Cached across runs.
+
+    This is the alias layer's source. It is preferred over the ISIN route for one blunt
+    reason: **every seed row carries `share_class_figi`, and only 306 of 1,690 carry an
+    ISIN**, so the ISIN route can see barely a fifth of the universe. Measured 26 Dec 2026,
+    `ID_BB_GLOBAL_SHARE_CLASS_LEVEL` returns 284 rows for iShares Core S&P 500, 209 for
+    iShares Core EM IMI and 193 for Vanguard FTSE All-World -- the full cross-listing set
+    each time, London included.
+
+    The same caveat as `listings_for_isin` applies and matters more here, because the
+    result sets are large: these rows span real venues, multilateral trading facilities and
+    OTC lines indiscriminately. `aliases.venue_map` is what separates them, and it does so
+    from our own holdings rather than from any assumption about what a code means.
+    """
+    return _enumerate(
+        "ID_BB_GLOBAL_SHARE_CLASS_LEVEL", share_class_figis, SHARE_CLASS_CACHE,
+        progress=progress, label="share class",
+    )

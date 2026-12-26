@@ -43,6 +43,8 @@ Search the universe.
 | `limit` | optional | 1–200, default 50 |
 | `cursor` | optional | opaque, from the previous response |
 
+Matching aliases are appended to the **first** page only; see below.
+
 ```json
 {
   "items": [
@@ -73,6 +75,48 @@ trading, so `last_date` is final and will never advance — render it as a close
 rather than showing that close as a current price. History, quotes and actions all keep
 working for it; `last_date` on its own cannot tell you whether a series has ended or is
 merely a session behind, so use this flag.
+
+#### Aliases: a ticker we answer with another venue's listing
+
+Some tickers resolve to a listing of the **same fund or company on a different venue**.
+`CSPX` is iShares Core S&P 500 on London and Amsterdam; we hold the Xetra line, `SXR8`,
+and serve that. Every endpoint that takes a symbol accepts the alias, and every one of
+them says so:
+
+```json
+{
+  "symbol": "SXR8",
+  "slug": "bbg000qxm7s8-xetr",
+  "mic": "XETR",
+  "currency": "EUR",
+  "aliased_from": "CSPX.XLON"
+}
+```
+
+`/v1/history` cannot put it in the body — the body is stored gzip, passed through
+untouched — so it answers with **`x-aliased-from: CSPX.XLON`** instead.
+
+Three things do not carry across, and the app has to show them rather than hide them:
+
+* **The currency is the target's.** `?currency=native` returns EUR for `CSPX`, not GBP.
+  Ask for `GBP` explicitly if that is what you want; the converted variant exists.
+* **The trading calendar is the target's**, so the series differs by roughly 7 sessions a
+  year from the venue asked for, and the last date can differ by one.
+* **Distributions are approximate** once converted, on a distributing line.
+
+Measured across 2012 onwards, the two lines of one fund differ by **0.07–0.20% at the
+median, under 0.75% at p95**. Launch-year noise is much larger and lands on whichever
+line was illiquid. The price-difference basis was measured on **fund** cross-listings;
+aliases of an operating company's secondary listing are identity-correct in the same way
+but carry no such measurement.
+
+Aliases also appear in `/v1/instruments?search=`, which is the only way to discover them:
+the row's `symbol` is the ticker you searched and everything else describes what is
+served, so `slug` is always the thing to fetch. Searching a venue with `exchange=` filters
+on the **alias's** venue, since that is the one you typed.
+
+**An alias never shadows a real listing.** If we hold `(symbol, MIC)` ourselves, that is
+what you get; aliases are consulted only after a direct match fails.
 
 For a delisted listing whose composite FIGI the issuer's numbering agency has since
 withdrawn, `slug` is keyed on the **share class** FIGI instead. It is still immutable and
@@ -110,6 +154,19 @@ Latest prices in batch.
 A symbol that is not in the universe appears in `missing` rather than failing the
 request. **Check `is_stale`**: true means the feed has not updated while the venue is
 open, and the price should be shown as last-known rather than current.
+
+An aliased symbol is answered here too, and carries `aliased_from`. Unlike the
+single-symbol endpoints, **`symbol` stays the string you sent** — this is a batch
+endpoint and you match items back to your own list by it — so `slug` is what names the
+instrument actually served:
+
+```json
+{ "symbol": "CSPX", "slug": "bbg000qxm7s8-xetr", "currency": "EUR",
+  "aliased_from": "CSPX.XLON" }
+```
+
+A ticker whose aliases point at **several different instruments** stays in `missing`
+rather than being answered by one of them.
 
 ### `GET /v1/history/{symbol}`
 
@@ -198,6 +255,7 @@ x-rows:       10272          rows in the stored series -- compare with what you 
 x-currency:   EUR            ISO code of the prices in the body, never "native"
 x-variant:    EUR            which stored series answered -- "native" for a native hit
 x-source:     yahoo
+x-aliased-from: CSPX.XLON    ONLY when the ticker asked for is an alias (see above)
 ```
 
 > `x-first-date` is the one to respect. See point 1 above.

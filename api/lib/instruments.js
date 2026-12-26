@@ -6,6 +6,11 @@
 // bare symbol that matches more than one listing is an error rather than an arbitrary
 // pick.
 //
+// A ticker may also be an **alias**: a cross-listing of a fund we hold elsewhere, which
+// has no prices of its own. `CSPX` (London) resolves to `SXR8.XETR` because they are one
+// share class under one ISIN. Aliases are tried last and are always disclosed -- see
+// `resolveAlias`.
+//
 // Prefer the slug. It is the only identifier guaranteed stable for the life of the
 // instrument, it needs no venue suffix, and it can never be ambiguous.
 
@@ -66,9 +71,6 @@ export async function resolve(env, raw) {
     });
   }
 
-  if (rows.length === 0) {
-    throw notFound(`No instrument matches '${raw}'.`);
-  }
   if (rows.length > 1) {
     const options = rows.map((r) => `${r.symbol}.${r.mic.trim()}`).join(", ");
     throw new ApiError(
@@ -77,7 +79,58 @@ export async function resolve(env, raw) {
       `'${raw}' trades on several venues. Use one of: ${options}.`,
     );
   }
-  return rows[0];
+  if (rows.length === 1) return rows[0];
+
+  // Only now the alias layer. Aliases are consulted LAST on purpose: a real listing has
+  // prices of its own, so it must always win. `aliases.derive` refuses to emit a row that
+  // would shadow a real (symbol, mic) and `check_db.py` asserts the live table holds none,
+  // but ordering makes it true at the edge regardless of what the table contains -- three
+  // independent guarantees, because an alias quietly outranking a real listing would send
+  // a chart to a different fund.
+  const aliased = await resolveAlias(env, symbol, mic);
+  if (aliased) return aliased;
+
+  throw notFound(`No instrument matches '${raw}'.`);
+}
+
+/**
+ * Resolve through `alias_targets`: a ticker we do not hold, pointing at the one we do.
+ *
+ * A bare ticker may match several alias rows -- `CSPX` is a real listing on both London
+ * and Amsterdam and we hold neither -- which is **not** ambiguous when they point at the
+ * same instrument. Ambiguity is about the answer, not the number of rows, so the test is
+ * on distinct targets.
+ *
+ * Returns the target instrument carrying `aliased_from`, which every endpoint must
+ * disclose. The body of /v1/history is gzip passthrough (rule 10), so for that endpoint a
+ * header is the only channel there is.
+ */
+async function resolveAlias(env, symbol, mic) {
+  const rows = await select(env, "alias_targets", {
+    select: `alias_symbol,alias_mic,${FIELDS}`,
+    alias_symbol: `eq.${symbol}`,
+    ...(mic ? { alias_mic: `eq.${mic}` } : {}),
+    limit: 10,
+  });
+  if (rows.length === 0) return null;
+
+  const targets = [...new Set(rows.map((r) => r.slug))];
+  if (targets.length > 1) {
+    const options = rows.map((r) => `${r.alias_symbol}.${r.alias_mic.trim()}`).join(", ");
+    throw new ApiError(
+      409,
+      "ambiguous_symbol",
+      `'${symbol}' is an alias for several instruments. Use one of: ${options}.`,
+    );
+  }
+  const { alias_symbol, alias_mic, ...instrument } = rows[0];
+  return {
+    ...instrument,
+    aliased_from: rows
+      .map((r) => `${r.alias_symbol}.${r.alias_mic.trim()}`)
+      .sort()
+      .join(","),
+  };
 }
 
 /** `VOD.XLON` -> ["VOD", "XLON"]; `BRK-B` -> ["BRK-B", null]. MICs are 4 uppercase chars. */

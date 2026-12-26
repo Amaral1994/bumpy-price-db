@@ -14,6 +14,10 @@
 // question. See `src/pricedb/history.py` for the writer's side of the contract.
 //
 // Rule 9: this never reads Postgres for the bars. Only the manifest, which is in R2 too.
+//
+// A requested ticker may be an alias for a cross-listing we hold elsewhere, in which case
+// `x-aliased-from` names what was asked for. `x-currency` then reports the **target's**
+// currency, which is the one thing about aliasing a client must not miss.
 
 import {
   CORS, STORED_ENCODING, TTL, errorResponse, json, notFound, readCurrency, readDate,
@@ -70,7 +74,8 @@ async function stream(context, url, currency) {
   const { env, params } = context;
   const symbol = decodeURIComponent(params.symbol);
 
-  const slug = await slugFor(env, symbol);
+  const instrument = await resolveInstrument(env, symbol);
+  const slug = instrument.slug;
   const manifest = await readManifest(env, slug);
 
   // A request for the instrument's own currency is served from `native`. The backfill
@@ -136,6 +141,13 @@ async function stream(context, url, currency) {
       "x-currency": isoCurrency(manifest, variant, stored),
       "x-variant": stored,
       "x-source": manifest.source ?? "",
+      // Disclosure is not optional. When the ticker asked for is a cross-listing we do
+      // not hold, the series returned is the one we do -- a different venue, and for
+      // `currency=native` a different currency. The body is stored gzip passed through
+      // untouched (rule 10), so a header is the only channel there is.
+      ...(instrument.aliased_from
+        ? { "x-aliased-from": instrument.aliased_from }
+        : {}),
       ...CORS,
     },
   });
@@ -222,7 +234,7 @@ async function readManifest(env, slug) {
   return object.json();
 }
 
-async function slugFor(env, symbol) {
+async function resolveInstrument(env, symbol) {
   const { resolve } = await import("../../../lib/instruments.js");
-  return (await resolve(env, symbol)).slug;
+  return await resolve(env, symbol);
 }

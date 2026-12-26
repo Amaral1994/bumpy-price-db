@@ -30,9 +30,10 @@ export async function onRequestGet(context) {
     const params = { select: FIELDS, order: "id.asc", limit: String(limit + 1) };
 
     const search = (url.searchParams.get("search") || "").trim();
+    let safe = "";
     if (search) {
       if (search.length < 2) throw badRequest("'search' needs at least two characters.");
-      const safe = search.replace(/[%,()"\\]/g, " ").trim();
+      safe = search.replace(/[%,()"\\]/g, " ").trim();
       if (!safe) throw badRequest("'search' contained no usable characters.");
       params.or = `(symbol.ilike.*${safe}*,name.ilike.*${safe}*)`;
     }
@@ -63,17 +64,65 @@ export async function onRequestGet(context) {
       const rows = await select(context.env, "instruments", params);
       // One row beyond the page tells us whether another page exists, without a count().
       const page = rows.slice(0, limit);
-      return json(
-        {
-          items: page.map(present),
-          next_cursor: rows.length > limit ? String(page[page.length - 1].id) : null,
-        },
-        { ttl: TTL.instruments },
-      );
+      const items = page.map(present);
+      const next = rows.length > limit ? String(page[page.length - 1].id) : null;
+
+      // Aliases have to surface here or they are undiscoverable: search is the app's only
+      // discovery path, and a holder looking for CSPX has no way to learn that SXR8 is the
+      // same fund. Appended rather than merged, and only on the first page, because the
+      // cursor orders on `instruments.id` and an alias has no place in that sequence --
+      // an alias is a discovery aid, not a catalogue row.
+      if (search && !cursor) {
+        const found = new Set(items.map((i) => i.slug));
+        for (const alias of await searchAliases(context.env, safe, exchange, type)) {
+          if (items.length >= limit) break;
+          if (found.has(alias.slug) && alias.symbol === alias.served_symbol) continue;
+          items.push(alias.item);
+          found.add(alias.slug);
+        }
+      }
+
+      return json({ items, next_cursor: next }, { ttl: TTL.instruments });
     });
   } catch (err) {
     return errorResponse(err);
   }
+}
+
+/**
+ * Alias rows matching a search term.
+ *
+ * Every field except `symbol` describes **what is served**; `symbol` is the ticker that
+ * matched and `aliased_from` names it with its venue. So CSPX comes back as
+ * `{symbol: "CSPX", mic: "XETR", slug: "bbg000qxm7s8-xetr", currency: "EUR",
+ * aliased_from: "CSPX.XLON"}` -- the app can chart it straight from `slug`, and nothing
+ * in the row implies we hold a London line.
+ *
+ * `exchange` filters on the **alias's** venue, which is the one the caller typed. Filtering
+ * on the target's would be useless: someone restricting a search to XLON is looking for
+ * London tickers, and every alias answering that would have a target somewhere else.
+ */
+async function searchAliases(env, safe, exchange, type) {
+  const rows = await select(env, "alias_targets", {
+    select:
+      "alias_symbol,alias_mic,id,slug,symbol,name,type,mic,currency,country," +
+      "first_date,last_date,is_active,is_delisted",
+    alias_symbol: `ilike.*${safe}*`,
+    ...(exchange ? { alias_mic: `eq.${exchange}` } : {}),
+    ...(type ? { type: `eq.${type}` } : {}),
+    order: "alias_symbol.asc",
+    limit: "20",
+  });
+  return rows.map((row) => ({
+    slug: row.slug,
+    symbol: row.alias_symbol,
+    served_symbol: row.symbol,
+    item: {
+      ...present(row),
+      symbol: row.alias_symbol,
+      aliased_from: `${row.alias_symbol}.${row.alias_mic.trim()}`,
+    },
+  }));
 }
 
 function present(row) {

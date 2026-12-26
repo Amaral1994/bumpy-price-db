@@ -597,6 +597,36 @@ Update "Using" as the system grows.
   §2; and the licence **scope is two computers**, which ephemeral GitHub Actions runners
   blow through, so **Kibot pulls must run locally, never in CI** — which also means they
   cannot be scheduled the way `eod.yml` is. Full analysis in `docs/KIBOT_DESIGN.md`.
+- **An exchange code that looks 1:1 to a US venue is thin holdings, not a fact.** The
+  alias generator learns `exchCode -> MIC` from our own listings and keeps only codes
+  claimed by exactly one MIC, which was meant to drop every US code — ARCX, XNAS and
+  XNYS share all 20 of theirs. Measured 26 Dec 2026: `UW` and `UR` came out as XNAS and
+  `UQ` as ARCX, because the universe happened to hold nothing else on those three codes.
+  The two aliases that produced were **`FER.XNAS` → a Madrid slug** and **`LOGI.XNAS` →
+  a SIX slug**: liquid USD listings pointed at EUR and CHF ones, under tickers a US
+  holder types. `IHG.L` again, reached from the opposite direction. The fix excludes any
+  code *any* US venue claims, not just contested ones. **A rule that drops a hazard only
+  when the data happens to be dense is not a guardrail**, and the thin case is the one
+  that ships. Note the exclusion is on the **alias's** venue only: a US *target* is read
+  from our own seed, so `0A1U.XLON → UBER.XNYS` is sound.
+- **The alias layer is mostly Bloomberg local-board tickers, and that is fine.** Of 4,411
+  aliases, 3,267 target a stock and the typical row is `0A1U.XLON → UBER.XNYS` or
+  `02M.XETR → MOS.XNYS` — tickers no holder has ever typed. The useful ones are a thin
+  seam: `CSPX`, `EMIM`, `VWCE`, the fund cross-listings a holdings export actually names.
+  They were kept rather than filtered because **a holdings export is exactly where the
+  obscure ones surface** — that is how the last two gaps were found — and because every
+  row is identity-correct by share class. Two things follow. The measured 0.07–0.20%
+  price agreement was taken on **fund** cross-listings, so it does not cover the 3,267
+  equity rows; and a count of aliases says nothing about how many are reachable in
+  practice, so do not read 4,411 as coverage.
+- **An alias must be consulted after every real lookup, not merged into them.** A real
+  listing has prices of its own; an alias is a pointer. Resolve checks `(symbol, mic)`,
+  then the provider symbol, and only then `alias_targets`, so a shadowing row is inert
+  even if one reaches the table. That ordering is the **third** of three independent
+  guards — the generator refuses to emit a shadow, the loader refuses to load a file
+  containing one, and `check_db.py` asserts the table holds none — which is the right
+  number for something that would otherwise hide a real series behind a different fund
+  and never fail.
 - **Licensing:** Yahoo's and Stooq's terms forbid redistribution; serving their data through a
   public API is accepted risk per `BRIEF.md` §2. Rules 3–5 exist so a licensed provider can
   replace them without a schema or API change.
@@ -636,6 +666,7 @@ Each phase must end with a working, testable result.
 | P12 holdings gap-fill | ✅ done | 2026-12-26 | **18 listings added from a holdings export**, and two silent resolver gaps closed in the process: `securityType: "ADR"` was refused outright (losing 7 S&P 500 / Nasdaq-100 members), and a dotted ticker resolved to nothing at OpenFIGI, so **Berkshire Hathaway was absent from an S&P 500 universe**. Identity verified two independent ways, 18/18. 61,331 rows; `x-rows` matches delivered rows on every spot-check. 325 Python tests. |
 | P14 kibot fallback | ✅ done | 2026-12-26 | **Kibot added as a fallback source, archived privately and never served.** Its licence forbids redistribution at every tier, paid included, so a `KibotSource` feeding `/v1/history` is not available at any price — `pricedb.archive` writes to a **separate bucket with no Pages binding**, keyed by **symbol** because `ASTR` has no FIGI of either kind to key on. `ASTR` archived: 934/934/765 rows, 2020-10-06 → 2024-07-17, one real 1-for-15 split. **`CBSX` 404s at Kibot too**, so it has neither identity nor prices. Three handover claims corrected by measurement — see the gotchas. 402 Python + 44 edge tests. |
 | P13 delisted import | ✅ partial | 2026-12-26 | **`IRDM` imported from a Google Sheets export** — 1,749 daily rows, verified against Yahoo's monthly series on 85 month-ends **exactly to the cent**. `CsvSource` puts a hand-exported file behind the `PriceSource` boundary and **infers the date ordering rather than assuming it**, because a spreadsheet carries its exporting machine's locale. **Rule 4 gains its first exception** (0009): a withdrawn composite keys on the share class instead. `ASTR` and `CBSX` remain unaddable. **`is_active` turned out to be the anon RLS policy**, so deactivating the row 404'd the history it was imported for; `is_delisted` (0011) is the right flag. Extended to **4,331 rows from 2009-09-29** on a re-export, floored at the merger: the listing was a SPAC until then, and **every defect in the file is pre-merger**. 344 Python + 44 edge tests. |
+| P15 alias layer | ✅ done | 2026-12-26 | **A cross-listing we do not hold now resolves to the one we do.** `0013` adds `instrument_aliases` + `alias_targets` (RLS, explicit grant, `security_invoker`); `universe/aliases.py` derives **4,411 aliases across 12 venues** from `share_class_figi` at zero storage and zero EOD cost. Disclosure on all five symbol endpoints — `x-aliased-from` on `/v1/history` (gzip passthrough leaves no other channel) and `aliased_from` on the JSON ones — and aliases surface in `/v1/instruments?search=`. **An alias is consulted last and can never shadow a real listing**, guarded three ways. Two wrong US rows caught by measurement before they shipped — see the gotchas. 427 Python + 66 edge tests. |
 
 ### Full universe loaded (19 Dec 2026)
 
@@ -751,7 +782,7 @@ progresses and a schedule firing ahead of the backfill does nothing. Verified 18
       every miss carrying a reason. Until then the universe's coverage claim is unverified.
       Note a full rebuild now admits the 7 ADRs, so the next rebuild changes the row count.
 
-- [ ] **Build the alias layer (decided 24 Dec 2026).** Chosen over both the status quo and
+- [x] **Alias layer built, 26 Dec 2026** (decided 24 Dec). Chosen over both the status quo and
       a fund-centric rewrite: keep listing-centric storage, and map `(ticker, MIC)` of a
       cross-listing we do *not* hold onto the instrument we do. Derived for free from
       `figi.listings_for_isin()` (built) plus the `share_class_figi` already stored.
@@ -771,6 +802,13 @@ progresses and a schedule firing ahead of the backfill does nothing. Verified 18
         only discovery path. An alias must never shadow a real `(symbol, mic)`; assert it
         in `check_db.py`. RLS + explicit `grant select` (the 0002 lesson), and any view
         needs `security_invoker = true` (the view-tunnelling lesson).
+      * **Built**, every requirement above included: `0013` (`instrument_aliases` +
+        `alias_targets`), `universe/aliases.py`, `loadaliases.py`, `load-aliases.yml`,
+        disclosure on all five symbol endpoints, and the `check_db.py` assertion.
+        **4,411 aliases across 12 venues** — 13× the ~327 predicted, because that figure
+        counted London alone. `CSPX`, `EMIM` and `VWCE` all resolve.
+      * **Not live yet**: `0013` is unapplied and the Pages function undeployed. Both
+        need credentials this session does not hold.
 - [ ] **`/v1/quotes` resolves an ambiguous bare ticker by first match.** See the gotcha
       above — `COST` returns Costain Group, and `SPXS` can now return either a long or an
       inverse-3x S&P 500 fund. `/v1/history` already 409s on the same input, so the two
@@ -778,6 +816,9 @@ progresses and a schedule firing ahead of the backfill does nothing. Verified 18
       additions made it 36. Fix is to share `resolve`'s ambiguity rule, which means
       deciding what a *batch* endpoint does when one of 100 symbols is ambiguous —
       probably report it in `missing` with a reason rather than failing the request.
+      **Half-answered 26 Dec 2026**: the alias path added to `/v1/quotes` leaves an
+      ambiguous *alias* in `missing` rather than guessing, so the shape of the fix is
+      settled and exercised. The 36 ambiguous **real** tickers still take first match.
 
 - [x] **Run the `*.pages.dev` cache smoke test.** **PASSED 19 Dec 2026** on
       `bumpy-cache-smoke.pages.dev`: MISS then two HITs returning the same nonce from

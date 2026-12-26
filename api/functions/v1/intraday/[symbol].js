@@ -33,6 +33,10 @@ export async function onRequestGet(context) {
           slug: instrument.slug,
           currency: instrument.currency.trim(),
           timezone: instrument.timezone,
+          // Disclosure is not optional: the caller asked for a ticker we do not hold
+          // and is being served a different venue's listing of the same fund. `currency`
+          // above is the target's, not the alias's.
+          ...(instrument.aliased_from ? { aliased_from: instrument.aliased_from } : {}),
           bars: bars.map((b) => ({
             ts: b.ts,
             o: b.open,
