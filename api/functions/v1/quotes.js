@@ -110,6 +110,25 @@ async function quotes(env, symbols, currency) {
 }
 
 /**
+ * Alias rows, or none if the alias table is not there yet.
+ *
+ * Deploy order would otherwise matter in the worst way: this function and migration 0013
+ * ship separately, and an edge deployed first would turn every unknown symbol into a 503
+ * `upstream_unavailable` instead of the 404 it is today -- a regression on the common
+ * path, caused by a feature that is merely absent. Aliases are an enhancement, so their
+ * absence degrades to "no alias". It is safe to swallow because the loud check lives
+ * elsewhere: `check_db.py` asserts the table, its grant and the view's `security_invoker`,
+ * so a genuinely broken alias layer still fails somewhere that reports it.
+ */
+async function aliasRows(env, table, params) {
+  try {
+    return await select(env, table, params);
+  } catch {
+    return [];
+  }
+}
+
+/**
  * Quotes for symbols that no listing of ours answers, via the alias table.
  *
  * Returns a map of the requested string to `{row, aliased_from}`. A symbol whose aliases
@@ -123,7 +142,7 @@ async function aliasQuotes(env, missing) {
   if (missing.length === 0) return new Map();
 
   const bare = missing.map((s) => splitSymbol(s)[0]);
-  const aliases = await select(env, "instrument_aliases", {
+  const aliases = await aliasRows(env, "instrument_aliases", {
     select: "symbol,mic,instrument_id",
     symbol: inList(bare),
     limit: String(MAX_SYMBOLS * 4),

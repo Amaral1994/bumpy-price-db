@@ -105,8 +105,27 @@ export async function resolve(env, raw) {
  * disclose. The body of /v1/history is gzip passthrough (rule 10), so for that endpoint a
  * header is the only channel there is.
  */
+/**
+ * Alias rows, or none if the alias table is not there yet.
+ *
+ * Deploy order would otherwise matter in the worst way: this function and migration 0013
+ * ship separately, and an edge deployed first would turn every unknown symbol into a 503
+ * `upstream_unavailable` instead of the 404 it is today -- a regression on the common
+ * path, caused by a feature that is merely absent. Aliases are an enhancement, so their
+ * absence degrades to "no alias". It is safe to swallow because the loud check lives
+ * elsewhere: `check_db.py` asserts the table, its grant and the view's `security_invoker`,
+ * so a genuinely broken alias layer still fails somewhere that reports it.
+ */
+async function aliasRows(env, table, params) {
+  try {
+    return await select(env, table, params);
+  } catch {
+    return [];
+  }
+}
+
 async function resolveAlias(env, symbol, mic) {
-  const rows = await select(env, "alias_targets", {
+  const rows = await aliasRows(env, "alias_targets", {
     select: `alias_symbol,alias_mic,${FIELDS}`,
     alias_symbol: `eq.${symbol}`,
     ...(mic ? { alias_mic: `eq.${mic}` } : {}),

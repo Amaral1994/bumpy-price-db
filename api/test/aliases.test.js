@@ -348,3 +348,44 @@ test("a delisted target is reported as delisted through its alias", async () => 
   const body = await (await mod.onRequestGet(ctx("/v1/instruments?search=ZZZ"))).json();
   assert.equal(body.items[0].is_delisted, true);
 });
+
+// --- deploy order ------------------------------------------------------------
+//
+// This function and migration 0013 ship separately. An edge deployed first must not turn
+// today's clean 404 into a 503 on every unknown symbol.
+
+test("a missing alias table leaves a 404 a 404", async () => {
+  stub({
+    instruments: () => [],
+    alias_targets: () => { throw new Error("relation does not exist"); },
+  });
+  await assert.rejects(
+    () => resolve(ENV, "CSPX"),
+    (err) => {
+      assert.equal(err.status, 404);
+      return true;
+    },
+  );
+});
+
+test("a missing alias table leaves an unknown quote in missing", async () => {
+  const mod = await import("../functions/v1/quotes.js");
+  stub({
+    instruments: () => [],
+    instrument_aliases: () => { throw new Error("relation does not exist"); },
+  });
+  const res = await mod.onRequestGet(ctx("/v1/quotes?symbols=CSPX"));
+  assert.equal(res.status, 200);
+  assert.deepEqual((await res.json()).missing, ["CSPX"]);
+});
+
+test("a missing alias table leaves search working", async () => {
+  const mod = await import("../functions/v1/instruments.js");
+  stub({
+    instruments: () => [{ ...TARGET, is_active: true, is_delisted: false }],
+    alias_targets: () => { throw new Error("relation does not exist"); },
+  });
+  const res = await mod.onRequestGet(ctx("/v1/instruments?search=SXR8"));
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).items.length, 1);
+});
