@@ -374,6 +374,13 @@ def start_job(cur, job: str, run_url: str | None = None) -> int:
     return cur.fetchone()[0]
 
 
+#: The only statuses `job_runs.status` accepts (0001). Named here because a call site
+#: that invents one -- `"success"` -- fails the CHECK *while reporting its own result*,
+#: which is how the loader's happy path broke on its first live run: every test passed, a
+#: dry run passed, and the constraint only exists in Postgres.
+JOB_STATUSES = frozenset({"running", "ok", "partial", "failed"})
+
+
 def finish_job(
     cur,
     job_id: int,
@@ -391,6 +398,14 @@ def finish_job(
     failed while recording that it failed. Anything passed here is wrapped as JSON; a
     plain string is kept as a one-element list so the shape is stable for readers.
     """
+    # Checked here, not only in Postgres. The CHECK fires inside the UPDATE that reports
+    # the job's own outcome, so a bad status turns a finished job into a failed one and
+    # loses the summary with it -- which is strictly worse than the job having failed.
+    if status not in JOB_STATUSES:
+        raise ValueError(
+            f"job status {status!r} is not one of {sorted(JOB_STATUSES)}; "
+            "job_runs.status has a CHECK and would reject it"
+        )
     if notes is None:
         payload = None
     elif isinstance(notes, str):

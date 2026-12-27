@@ -94,7 +94,10 @@ def run(path: Path = FILE, *, dry_run: bool = False) -> dict[str, int]:
                 "skipped": len(skipped),
                 "venues": dict(per_mic),
             }
-            db.finish_job(cur, job, status="success", notes=summary)
+            db.finish_job(
+                cur, job, status="ok", items_ok=written,
+                items_failed=len(skipped), rows_written=written, notes=summary,
+            )
             conn.commit()
         except Exception as exc:
             conn.rollback()

@@ -191,6 +191,16 @@ Update "Using" as the system grows.
   run restarted from scratch — the 1,648 run re-fetched the 1,100 already done. It now
   derives from the **manifests** in R2 (written last, after every variant, so a
   half-written instrument is retried). One LIST, same trick as `eod.backfilled_slugs`.
+- **`job_runs.status` has a CHECK, and a wrong value fails the job while reporting its
+  success.** `loadaliases` passed `"success"`; the column accepts `running|ok|partial|
+  failed`. The CHECK fires inside the UPDATE that closes the job, so the load **rolled
+  back all 4,411 rows and reported itself as failed** — strictly worse than failing,
+  because the summary goes too. Nothing caught it: 449 tests passed, `ruff` passed, and
+  the dry run passed *because a dry run never reaches `finish_job`*. **The happy path of
+  a reporting call is the one nobody exercises** — this is the sibling of the `notes`
+  jsonb bug below, found the same way and a week apart. `db.JOB_STATUSES` now names the
+  set, `finish_job` refuses anything else before touching the database, and a test greps
+  every call site because the mistake is a literal, not a branch.
 - **`job_runs.notes` is `jsonb`, and a bare Python `str` does not bind to it.** `text` has
   no implicit cast to `jsonb` in an `UPDATE SET`, so the first job that actually had a
   failure to report would have failed *while reporting it*. It never fired because no job

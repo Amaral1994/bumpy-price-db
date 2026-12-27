@@ -149,3 +149,51 @@ def test_finish_job_accepts_a_structured_summary():
     cur = _Cur()
     db.finish_job(cur, 1, status="ok", notes={"failures": [], "rows": 3})
     assert not isinstance(cur.calls[0][1][4], (str, type(None)))
+
+
+def test_job_statuses_match_the_check_constraint():
+    """The constant and the CHECK in 0001 must agree.
+
+    `loadaliases` passed `"success"`, which no job uses, and the CHECK rejected it inside
+    the UPDATE that reports the job's result -- so a successful load reported itself as a
+    failure and rolled back 4,411 rows with it. Nothing caught it: the value only exists
+    in Postgres, and a dry run never reaches finish_job.
+    """
+    import re
+    from pathlib import Path
+
+    from pricedb.db import JOB_STATUSES
+
+    sql = Path("db/migrations/0001_init.sql").read_text()
+    match = re.search(r"check \(status in \(([^)]*)\)\)", sql)
+    assert match, "0001 no longer constrains job_runs.status the same way"
+    declared = {s.strip().strip("'") for s in match.group(1).split(",")}
+    assert declared == set(JOB_STATUSES)
+
+
+def test_finish_job_refuses_a_status_the_database_would_reject():
+    import pytest
+
+    from pricedb import db
+
+    class Cur:
+        def execute(self, *a):  # noqa: D102
+            raise AssertionError("must not reach the database")
+
+    with pytest.raises(ValueError, match="not one of"):
+        db.finish_job(Cur(), 1, status="success")
+
+
+def test_every_finish_job_call_passes_an_allowed_status():
+    """A grep, because the failure mode is a literal at a call site, not a code path."""
+    import re
+    from pathlib import Path
+
+    from pricedb.db import JOB_STATUSES
+
+    bad = []
+    for path in Path("src/pricedb").rglob("*.py"):
+        for status in re.findall(r"finish_job\([^)]*status=\"(\w+)\"", path.read_text()):
+            if status not in JOB_STATUSES:
+                bad.append(f"{path}: {status}")
+    assert not bad, bad
