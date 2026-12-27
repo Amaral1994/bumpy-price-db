@@ -73,12 +73,16 @@ export async function onRequestGet(context) {
       // cursor orders on `instruments.id` and an alias has no place in that sequence --
       // an alias is a discovery aid, not a catalogue row.
       if (search && !cursor) {
-        const found = new Set(items.map((i) => i.slug));
+        // Keyed on symbol AND slug. On symbol alone, two aliases of the same ticker
+        // pointing at *different* funds would collapse to whichever came back first --
+        // the failure this codebase has now hit four times. On slug alone, CSPX appears
+        // twice, once per alias venue, which is what shipped on 27 Dec 2026.
+        const seen = new Set(items.map((i) => `${i.symbol}|${i.slug}`));
         for (const alias of await searchAliases(context.env, safe, exchange, type)) {
           if (items.length >= limit) break;
-          if (found.has(alias.slug) && alias.symbol === alias.served_symbol) continue;
+          if (seen.has(alias.key)) continue;
           items.push(alias.item);
-          found.add(alias.slug);
+          seen.add(alias.key);
         }
       }
 
@@ -132,14 +136,25 @@ async function searchAliases(env, safe, exchange, type) {
     order: "alias_symbol.asc",
     limit: "20",
   });
-  return rows.map((row) => ({
+  // One entry per (ticker, target), not per alias row: CSPX is a real listing on both
+  // London and Amsterdam and we hold neither, so it arrives as two rows that agree on
+  // the answer. They are one search result whose `aliased_from` names both venues.
+  const grouped = new Map();
+  for (const row of rows) {
+    const key = `${row.alias_symbol}|${row.slug}`;
+    const entry = grouped.get(key) || { key, row, venues: [] };
+    entry.venues.push(`${row.alias_symbol}.${row.alias_mic.trim()}`);
+    grouped.set(key, entry);
+  }
+
+  return [...grouped.values()].map(({ key, row, venues }) => ({
+    key,
     slug: row.slug,
     symbol: row.alias_symbol,
-    served_symbol: row.symbol,
     item: {
       ...present(row),
       symbol: row.alias_symbol,
-      aliased_from: `${row.alias_symbol}.${row.alias_mic.trim()}`,
+      aliased_from: [...venues].sort().join(","),
     },
   }));
 }

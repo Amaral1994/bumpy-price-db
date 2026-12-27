@@ -389,3 +389,36 @@ test("a missing alias table leaves search working", async () => {
   assert.equal(res.status, 200);
   assert.equal((await res.json()).items.length, 1);
 });
+
+test("search returns one row per fund, not one per alias venue", async () => {
+  // CSPX is a real listing on London AND Amsterdam; we hold neither, so the alias table
+  // has two rows that agree on the answer. Two search results for one fund is wrong.
+  const mod = await import("../functions/v1/instruments.js");
+  stub({
+    instruments: () => [],
+    alias_targets: () => [
+      { ...alias("CSPX", "XLON"), is_active: true, is_delisted: false },
+      { ...alias("CSPX", "XAMS"), is_active: true, is_delisted: false },
+    ],
+  });
+  const body = await (await mod.onRequestGet(ctx("/v1/instruments?search=CSPX"))).json();
+  assert.equal(body.items.length, 1);
+  assert.equal(body.items[0].aliased_from, "CSPX.XAMS,CSPX.XLON");
+});
+
+test("search keeps two rows when one ticker aliases two different funds", async () => {
+  // The opposite error: deduping on symbol alone would pick whichever came back first.
+  const other = { ...TARGET, id: 9, slug: "bbg006kzcy35-xetr", symbol: "IS3N" };
+  const mod = await import("../functions/v1/instruments.js");
+  stub({
+    instruments: () => [],
+    alias_targets: () => [
+      { ...alias("XX", "XLON"), is_active: true, is_delisted: false },
+      { ...alias("XX", "XAMS", other), is_active: true, is_delisted: false },
+    ],
+  });
+  const body = await (await mod.onRequestGet(ctx("/v1/instruments?search=XX"))).json();
+  assert.equal(body.items.length, 2);
+  assert.deepEqual(body.items.map((i) => i.slug).sort(),
+    ["bbg000qxm7s8-xetr", "bbg006kzcy35-xetr"]);
+});
