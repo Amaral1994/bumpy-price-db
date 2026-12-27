@@ -48,6 +48,10 @@ from .figi import listings_for_share_classes
 from .mics import US_MICS
 
 SEED = Path("seed/universe.csv")
+#: Listings we know about and deliberately do NOT serve. They are not in `universe.csv`,
+#: but 0005 *inserted* them into `instruments` and cleared `is_active`, so Postgres holds
+#: a row the seed does not -- and an alias on that pair would shadow it.
+UNRESOLVED = Path("seed/unresolved.csv")
 OUT = Path("seed/aliases.csv")
 
 FIELDNAMES = ("symbol", "mic", "target_slug", "share_class_figi", "candidate_figi", "source")
@@ -78,6 +82,30 @@ def _us_codes(claims: dict[str, set[str]]) -> set[str]:
 def load_seed(path: Path = SEED) -> list[dict[str, str]]:
     with path.open(newline="", encoding="utf-8-sig") as f:
         return list(csv.DictReader(f))
+
+
+def excluded_pairs(path: Path = UNRESOLVED) -> set[tuple[str, str]]:
+    """`(symbol, mic)` pairs that exist in `instruments` but not in the seed.
+
+    `unresolved.csv` is the record of a listing we resolved, understood, and chose not to
+    price -- `AD.XBRU` is Ahold Delhaize's real Brussels line, which Yahoo does not carry.
+    0005 deactivated those rows rather than deleting them, so **Postgres holds a row the
+    seed does not**, and a generator that only reads the seed cannot see it.
+
+    That divergence is what let `AD.XBRU` through to the live table on 27 Dec 2026, caught
+    by `check_db.py`. An alias there would not merely shadow a row: it would route around
+    a deliberate decision not to serve one, and serve **Amsterdam** prices under a
+    Brussels ticker -- which CLAUDE.md names, about this exact instrument, as "the IHG.L
+    mistake made on purpose".
+    """
+    if not path.exists():
+        return set()
+    with path.open(newline="", encoding="utf-8-sig") as f:
+        return {
+            (r["ticker"].upper(), r["mic"])
+            for r in csv.DictReader(f)
+            if r.get("ticker") and r.get("mic")
+        }
 
 
 def venue_map(
@@ -121,6 +149,7 @@ def derive(
     listings: dict[str, list[dict]],
     *,
     venues: dict[str, str] | None = None,
+    unresolved: Path = UNRESOLVED,
 ) -> tuple[list[dict[str, str]], Counter]:
     """Alias rows plus a tally of everything refused, by reason.
 
@@ -134,7 +163,9 @@ def derive(
       listing**: the real row has prices of its own and the alias would hide them.
     """
     held_composites = {r["composite_figi"].upper() for r in rows if r["composite_figi"]}
-    held_pairs = {(r["symbol"].upper(), r["mic"]) for r in rows}
+    # Seeded pairs AND pairs we deliberately do not serve. The second set is invisible
+    # in the seed by construction; see `excluded_pairs`.
+    held_pairs = {(r["symbol"].upper(), r["mic"]) for r in rows} | excluded_pairs(unresolved)
     by_share: dict[str, list[dict[str, str]]] = defaultdict(list)
     for r in rows:
         if r.get("share_class_figi"):

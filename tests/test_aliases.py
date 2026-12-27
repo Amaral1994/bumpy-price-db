@@ -312,3 +312,34 @@ def test_a_us_target_is_still_allowed():
     }
     aliases, _ = derive([uber], listings, venues={"LN": "XLON"})
     assert [(a["symbol"], a["mic"]) for a in aliases] == [("0A1U", "XLON")]
+
+
+def test_a_deliberately_unserved_listing_is_never_aliased(tmp_path):
+    """`unresolved.csv` rows exist in Postgres but not in the seed.
+
+    0005 deactivated them rather than deleting them, so a generator reading only the seed
+    cannot see them -- which is how `AD.XBRU` reached the live table on 27 Dec 2026 and
+    was caught by `check_db.py`. An alias there would route around a deliberate decision
+    not to serve that listing, and serve Amsterdam prices under a Brussels ticker.
+    """
+    from pricedb.universe import aliases as mod
+
+    unresolved = tmp_path / "unresolved.csv"
+    with unresolved.open("w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=["ticker", "mic", "reason"])
+        w.writeheader()
+        w.writerow({"ticker": "CSPX", "mic": "XLON", "reason": "no_source_for_venue"})
+
+    assert mod.excluded_pairs(unresolved) == {("CSPX", "XLON")}
+
+    emitted, why = derive(
+        [SXR8], {"BBG001T6CZQ3": SXR8_ROWS}, venues=VENUES, unresolved=unresolved
+    )
+    assert ("CSPX", "XLON") not in {(a["symbol"], a["mic"]) for a in emitted}
+    assert why["would_shadow_real_listing"] == 1
+
+
+def test_a_missing_unresolved_file_is_not_an_error(tmp_path):
+    from pricedb.universe import aliases as mod
+
+    assert mod.excluded_pairs(tmp_path / "nope.csv") == set()

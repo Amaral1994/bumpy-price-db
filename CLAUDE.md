@@ -647,6 +647,18 @@ Update "Using" as the system grows.
   price agreement was taken on **fund** cross-listings, so it does not cover the 3,267
   equity rows; and a count of aliases says nothing about how many are reachable in
   practice, so do not read 4,411 as coverage.
+- **`instruments` holds rows the seed does not, and `unresolved.csv` is where they
+  hide.** 0005 *deactivated* two listings rather than deleting them — `AD.XBRU` (Ahold
+  Delhaize's real Brussels line, which Yahoo does not carry) and `bbg00424ssq0-xbru` — so
+  Postgres has a row that `seed/universe.csv` lacks. The alias generator built its
+  shadow-check from the seed alone and therefore could not see it, and emitted
+  `AD.XBRU → bbg000bbbbr6-xams`: **Amsterdam prices under a Brussels ticker**, which this
+  file already names, about this exact instrument, as "the IHG.L mistake made on
+  purpose". Worse than a shadow, it routes around a deliberate decision not to serve a
+  listing. `check_db.py` caught it on the first live run, which is the whole argument for
+  having a third guard that reads the database rather than the files. **The seed is not
+  the catalogue**: anything asserting about what is served has to read Postgres, or at
+  minimum `unresolved.csv` as well.
 - **An enhancement's absence must not break the path it enhances.** The alias lookups
   and migration `0013` ship separately — a Pages deploy and a workflow run — and an edge
   deployed first would query a table that does not exist, turning every unknown symbol
