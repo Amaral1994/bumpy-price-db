@@ -818,9 +818,15 @@ progresses and a schedule firing ahead of the backfill does nothing. Verified 18
       prices are now held and the instrument is still not in the catalogue — those are
       separate problems and only the first is solved. **`CBSX` is closed off entirely**:
       Kibot 404s it too, so it has neither identity nor prices, and only a history export
-      the user already holds would change that. What is still open is a product decision,
-      not research: whether to widen rule 4 a second time so a FIGI-less listing can be
-      served at all. Do not build that without asking.
+      the user already holds would change that. **Google Finance checked 27 Dec 2026 and
+      has nothing either** — the `LON:`, `AMS:`, `ETR:`, `BIT:` and `SWX:` prefixes all
+      return `#N/A`, so the European venues its Irish ISIN (IE00BG5J1M21) implies are
+      exhausted as well as the US one. Every route is now tried: OpenFIGI has no identity,
+      Yahoo and Kibot both 404, Google Finance returns no rows. **Do not re-derive this** —
+      only a history export the user already holds will change it.
+      The rule-4 question that was open here is **settled**: 0014 widened it on 26 Dec
+      2026 so a FIGI-less listing can be served, and `ASTR` is served that way. It does
+      not help `CBSX`, because that one has no prices either.
 
 - [ ] **Audit the index collections against the indices themselves.** `sp500+ndx100`
       produced 504 rows and **nothing ever compared that to the index**. Two separate
