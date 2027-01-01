@@ -84,7 +84,7 @@ Update "Using" as the system grows.
 | Frankfurter | no key, no quota | 7,155 rates/currency | EUR-base from 1999-01-04; commercial use permitted; self-hostable |
 | Stooq | **unreachable as of 26 Dec 2026** | — | every path now returns a JS proof-of-work bot gate, `/q/d/l/` and the `/db/` bulk ZIPs alike, for `aapl.us` as much as anything obscure. Passing it means defeating bot detection, so **Stooq is off the table as the second source**, not merely awkward |
 | OpenFIGI | 10 jobs/req, 25 req/min, no key | 1,847 lookups (cached) | identity resolution; ~8 min for the universe |
-| Alpha Vantage | 25/day (5/min), **`outputsize=full` is premium** | — | so the free tier serves only the latest **100 daily bars**. Spot checks only — it cannot backfill anything, which the earlier "fallback" note implied it could |
+| Alpha Vantage | 25/day (5/min), **`outputsize=full` is premium** | 8 requests (1 Jan 2027) | re-confirmed on a live key: `full` returns a "premium feature" message on HTTP 200, so the free tier serves only the latest **100 daily bars**. Cannot backfill. **But it keeps delisted series** — see the gotcha |
 | Twelve Data | 800/day (8/min) | — | fallback / spot check only |
 | Kibot | guest: full daily history, US stocks+ETFs, no date floor; 5 parallel conns; undocumented `429` data budget | 9 requests (ASTR, CBSX) | **keeps delisted series** and serves a genuine unadjusted variant. Licence allows "a few symbols on a schedule", **not** bulk; redistribution forbidden at every tier. US only (819 of 1,690). No intraday on guest |
 
@@ -690,6 +690,21 @@ Update "Using" as the system grows.
   the default and produced `ASTR`. EOD would then have asked Yahoo about a delisted
   ticker nightly, forever, risking a bogus bar in a series that is finished. `is not
   None` is the test. Anywhere empty-means-something, truthiness means it never can.
+- **Alpha Vantage keeps delisted series, and that is the only interesting thing about
+  the free tier.** Measured on a live key, 1 Jan 2027. `outputsize=full` is premium on
+  `TIME_SERIES_DAILY` — returned as an `Information` key on **HTTP 200**, the same
+  parse-the-body-not-the-status shape as Kibot — so 100 bars is the ceiling and it can
+  never backfill. What it *can* do is answer for a name Yahoo 404s: `ASTR` returns 100
+  bars from **2024-02-28 to 2024-08-16**, which is about a month *past* where the Kibot
+  archive ends (2024-07-17, close 0.5379 against 0.5390 on the later date). So it is a
+  **tail-completion and spot-check source for dead listings**, not a history source.
+  Its licence has **not** been checked and must be before anything is served from it.
+  Two things it is not: `CBSX` is absent here too (`CBSX.LON` is an `Error Message`, and
+  `SYMBOL_SEARCH` finds nothing), making it the third independent provider with no trace
+  of that fund; and `SYMBOL_SEARCH ASTR` returns **five unrelated companies across five
+  continents** with no Astra Space among them — the **fifth** sighting of "first match
+  wins" after `yfinance.isin`, OpenFIGI's `micCode`, our own `/v1/quotes`, and OpenFIGI's
+  bare `ASTR`. Resolve by exact symbol here; never by search.
 - **Licensing:** Yahoo's and Stooq's terms forbid redistribution; serving their data through a
   public API is accepted risk per `BRIEF.md` §2. Rules 3–5 exist so a licensed provider can
   replace them without a schema or API change.
