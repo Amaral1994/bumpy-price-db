@@ -136,14 +136,30 @@ def test_flag_kinds_in_code_are_all_allowed_by_the_schema():
     sql = "".join(p.read_text() for p in sorted(Path("db/migrations").glob("*.sql")))
     lists = re.findall(r"kind\s+in\s*\(([^)]*)\)", sql)
     assert lists, "no kind CHECK found in the migrations"
-    allowed = set(re.findall(r"'([a-z_]+)'", lists[-1]))
+    flag_lists = [g for g in lists if "split" not in g]
+    assert flag_lists, "no data_flags kind CHECK found in the migrations"
+    allowed = set(re.findall(r"'([a-z_]+)'", flag_lists[-1]))
+
+    # Two tables have a `kind` CHECK, and the grep below cannot tell them apart: a
+    # corporate action is also written as {"kind": "split", ...}. Splitting them here
+    # turns what was a false positive into a second real check.
+    action_kinds = set()
+    for group in lists:
+        values = set(re.findall(r"'([a-z_]+)'", group))
+        if "split" in values:
+            action_kinds = values
+    assert action_kinds, "no corporate_actions kind CHECK found in the migrations"
+    assert "dividend" in action_kinds
 
     used = set()
     for path in Path("src/pricedb").glob("*.py"):
         used |= set(re.findall(r'"kind":\s*"([a-z_]+)"', path.read_text()))
 
-    assert used, "no flag kinds found -- the pattern stopped matching"
-    assert used <= allowed, f"kinds not permitted by the schema: {sorted(used - allowed)}"
+    assert used, "no kinds found -- the pattern stopped matching"
+    # Whatever is not a corporate action must be a data flag the schema permits.
+    flags = used - action_kinds
+    assert flags, "no flag kinds found -- the pattern stopped matching"
+    assert flags <= allowed, f"kinds not permitted by the schema: {sorted(flags - allowed)}"
 
 
 def test_currency_and_unit_mismatches_are_distinguishable():

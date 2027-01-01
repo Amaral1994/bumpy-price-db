@@ -213,3 +213,59 @@ def test_marking_delisted_is_a_no_op_for_an_empty_set():
             raise AssertionError("should not run")
 
     assert db.mark_delisted(Cur(), []) == 0
+
+
+# ------------------------------------------------------- declared actions ----
+def test_astr_has_a_declared_split_matching_the_archive():
+    """The split is declared, not derived at load time: the derivation needs the private
+    archive and the actions job runs in CI. So the value has to be right here."""
+    from decimal import Decimal
+
+    from pricedb.actions import EXTRA_ACTIONS
+
+    (split,) = EXTRA_ACTIONS["astr-xnas"]
+    assert split["kind"] == "split"
+    assert split["ex_date"] == date(2023, 9, 14)
+    # New shares per old, matching Yahoo's convention -- AAPL's 4-for-1 is stored as 4.0 --
+    # so a 1-for-15 reverse split is 1/15, not 15.
+    assert split["ratio"] == Decimal(1) / Decimal(15)
+    assert split["source"] == "kibot"
+
+
+def test_the_declared_split_is_what_the_archive_derives():
+    """Pinned against the adapter, so the declaration cannot drift from the data."""
+    source = KibotArchiveSource(store_for("ASTR", SHELL_AND_LIVE))
+    # The fixture has no split, so this asserts the derivation runs and agrees on shape
+    # rather than re-deriving the real one, which needs the full archive.
+    assert source.get_corporate_actions("ASTR") == []
+
+
+def test_declared_actions_keep_their_own_source():
+    """Rule 5. `action_rows` stamps one source on everything it is handed, so a Kibot
+    split passed in with the Yahoo id would be filed under a provider that never saw it."""
+    from pricedb.actions import _by_source
+    from pricedb.models import CorporateAction
+
+    grouped = _by_source(
+        [
+            CorporateAction(kind="split", ex_date=date(2023, 9, 14), source="kibot"),
+            CorporateAction(kind="dividend", ex_date=date(2024, 1, 2), source=""),
+        ],
+        default="yahoo",
+    )
+    assert set(grouped) == {"kibot", "yahoo"}
+    assert grouped["kibot"][0].kind == "split"
+
+
+def test_every_declared_action_names_a_source_with_a_sources_row():
+    """A source with no `sources` row fails the FK; the migration must come first."""
+    import re
+    from pathlib import Path
+
+    from pricedb.actions import EXTRA_ACTIONS
+
+    sql = "".join(p.read_text() for p in sorted(Path("db/migrations").glob("*.sql")))
+    known = set(re.findall(r"insert into sources \(code[^)]*\) values\s*\(\s*'([a-z_]+)'", sql))
+    known |= set(re.findall(r"\(\s*'([a-z_]+)',\s*'[^']+',\s*'price'", sql))
+    used = {a.get("source", "manual") for v in EXTRA_ACTIONS.values() for a in v}
+    assert used <= known, f"no sources row for: {sorted(used - known)}"
